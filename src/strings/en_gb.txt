@@ -258,7 +258,7 @@ display.head.colour = COLOUR
 # Sliders: the screen's white, from as the panel has it (left) to warmer (right); and its greys against that, cooler (left) or warmer (right) from the middle; and their note
 display.warmth = Warmth
 display.greys = Grey balance
-display.warmth.note = Warmth sets the colour of white, which this panel shows cold, and grey balance the greys against it. The test patterns have both, to set from where you usually see the screen.
+display.warmth.note = Warmth sets the colour of white and grey balance the greys against it, the middle of each being the OpenFrame's own. The test patterns have both, to set from where you usually see the screen.
 # Button: full-screen test patterns, a tap for each, to judge the screen by
 display.test = Test patterns
 # Each pattern's caption (it fades after a few seconds)

@@ -1148,7 +1148,7 @@ static void splash_done(char *reply, void *ctx) {
 
 /* ---- colour: the white point, warmer than the panel's own ---- */
 
-// The OpenFrame's panel shows white cold (bluish), and its greys colder still (its blue is relatively stronger in the middle of its range than at the top). The correction is a gamma table in the display hardware, applied as the pipe sends each pixel to the panel, so it costs drawing nothing. Warmth: each channel scaled by a blackbody's colour at a temperature that many mireds below 6500 K (a mired, a million over the temperature, is about an even step to the eye), as Night Shift and gammastep work; 0 is the panel as it is, 100 about 3,900 K. Greys: blue's curve bent by a power, black and white left where they are, from 0.5 (-50, cooler greys) through 1 (0) to 2 (50, warmer), even steps of the power's logarithm (1.3, which once was the most, too little for the OF1's panel).
+// The OpenFrame's panel shows white cold (bluish), and its greys colder still (its blue is relatively stronger in the middle of its range than at the top). The correction is a gamma table in the display hardware, applied as the pipe sends each pixel to the panel, so it costs drawing nothing. Warmth: each channel scaled by a blackbody's colour at a temperature that many mireds below 6500 K (a mired, a million over the temperature, is about an even step to the eye), as Night Shift and gammastep work; 0 is the panel as it is, -50 cooler, about 9,600 K, and 150 about 3,300 K (a panel's own, shell.c's, with its slider's 50 either side). Greys: blue's curve bent by a power, black and white left where they are, from 0.25 (-100, cooler greys) through 1 (0) to 4 (100, warmer), even steps of the power's logarithm.
 static int warmth_want, warmth_set, greys_want, greys_set; // what's asked for, and what the hardware has (0 as it starts)
 
 // A blackbody's colour at t kelvin, each channel 0 to 255 (Tanner Helland's fit, good to a few per cent from 1,000 K to 40,000 K)
@@ -1161,8 +1161,8 @@ static void blackbody(double t, double rgb[3]) {
 }
 
 void sprite_set_colour(int warmth, int greys) {
-	warmth_want = warmth < 0 ? 0 : warmth > 100 ? 100 : warmth;
-	greys_want = greys < -50 ? -50 : greys > 50 ? 50 : greys;
+	warmth_want = warmth < -50 ? -50 : warmth > 150 ? 150 : warmth; // (a panel's own, and the sliders' 50 either side)
+	greys_want = greys < -100 ? -100 : greys > 100 ? 100 : greys;
 	if (S.output && (warmth_want != warmth_set || greys_want != greys_set)) wlr_output_schedule_frame(S.output);
 }
 

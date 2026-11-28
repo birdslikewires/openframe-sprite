@@ -388,39 +388,45 @@ static const lv_font_t *icon_text(const struct sprite_app *a, char *buf, size_t 
 // in the bar moves as the time changes. It's updated just after each second begins, and only
 // redrawn when what it shows changes.
 static bool clock_24 = true, clock_secs = false;
-// The screen's colour (main.c's gamma table): white warmer than the panel's own by this many mireds (interface.txt's warmth=, 0 to 100), and the greys warmer or cooler against it (greys=, -50 to 50). Each has a slider in Display and another over the test patterns, kept in step, the screen changing as they're dragged.
-// Empty in interface.txt, each is the model's own: set by eye against a good screen, from where the unit's usually seen (its TN panel's colour changes with the angle). An OpenFrame 2 has a different panel, and none yet.
-static int warmth, greys;
-static void colour_defaults(int *w, int *g) {
-	char m[48] = "";
-	FILE *f = fopen("/sys/class/dmi/id/product_name", "r");
-	if (f) {
-		if (!fgets(m, sizeof m, f)) *m = 0;
-		fclose(f);
-	}
-	*w = *g = 0;
-	if (!strncmp(m, "OpenFrame 1", 11)) *w = 17, *g = 23;
-}
+// The screen's colour (main.c's gamma table): white warmer than the panel's own by so many mireds, and the greys warmer or cooler against it. Each panel starts from its own, set by eye against a good screen from where a unit's usually seen (a TN panel's colour changes with the angle): a Sharp's, which every OpenFrame 1 and most OpenFrame 2s have, 17 and 23; a Samsung's (the Cisco and Swisscom OpenFrame 2s) none yet. The panel is the firmware's SMBIOS Panel string (smbios_done), Sharp until it says otherwise, as stock firmware doesn't.
+// interface.txt's warmth= and greys= are how far from there, -50 to 50 (empty for none), as the sliders show them, the panel's own in their middle. Each has one in Display and another over the test patterns, kept in step, the screen changing as they're dragged.
+static int colour_base[2] = { 17, 23 }, colour_off[2]; // [warmth, greys]
+// What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as Sprite starts (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
+static char ab_screen[32], ab_touch[32], ab_boots[24];
+static void smbios_done(char *reply, void *data);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
+
+static void colour_apply(void) { sprite_set_colour(colour_base[0] + colour_off[0], colour_base[1] + colour_off[1]); }
+
+static void colour_panel(const char *maker) {
+	bool samsung = !strcmp(maker, "Samsung");
+	colour_base[0] = samsung ? 0 : 17;
+	colour_base[1] = samsung ? 0 : 23;
+	colour_apply();
+}
+
+static void colour_set(int which, int v, lv_obj_t *except) {
+	colour_off[which] = v;
+	for (int i = 0; i < 2; i++)
+		if (colour_sl[i][which] && colour_sl[i][which] != except) lv_slider_set_value(colour_sl[i][which], v, LV_ANIM_OFF);
+	colour_apply();
+}
 
 static void colour_changed(lv_event_t *e) {
 	lv_obj_t *s = lv_event_get_target(e);
-	int which = (int)(intptr_t)lv_event_get_user_data(e), v = lv_slider_get_value(s);
-	if (which) greys = v;
-	else warmth = v;
-	for (int i = 0; i < 2; i++)
-		if (colour_sl[i][which] && colour_sl[i][which] != s) lv_slider_set_value(colour_sl[i][which], v, LV_ANIM_OFF);
-	sprite_set_colour(warmth, greys);
+	colour_set((int)(intptr_t)lv_event_get_user_data(e), lv_slider_get_value(s), s);
 }
 
+// Let go: saved, and within a couple of steps of the middle, put back on it, so a finger finds the panel's own again
 static void colour_released(lv_event_t *e) {
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
-	char v[8];
-	snprintf(v, sizeof v, "%d", which ? greys : warmth);
+	if (colour_off[which] && abs(colour_off[which]) <= 2) colour_set(which, 0, NULL);
+	char v[8] = "";
+	if (colour_off[which]) snprintf(v, sizeof v, "%d", colour_off[which]);
 	settings_set(which ? "greys" : "warmth", v);
 }
 
-// A row: the setting's name, then its slider (greys' from the middle)
+// A row: the setting's name, then its slider, from the middle (the panel's own)
 static void colour_row(lv_obj_t *parent, int place, int which) {
 	lv_obj_t *row = lv_obj_create(parent);
 	lv_obj_remove_style_all(row);
@@ -437,13 +443,9 @@ static void colour_row(lv_obj_t *parent, int place, int which) {
 	lv_obj_t *s = lv_slider_create(row);
 	lv_obj_set_height(s, BL_SLIDER_H);
 	lv_obj_set_flex_grow(s, 1);
-	if (which) {
-		lv_slider_set_range(s, -50, 50);
-		lv_slider_set_mode(s, LV_SLIDER_MODE_SYMMETRICAL);
-	} else {
-		lv_slider_set_range(s, 0, 100);
-	}
-	lv_slider_set_value(s, which ? greys : warmth, LV_ANIM_OFF);
+	lv_slider_set_range(s, -50, 50);
+	lv_slider_set_mode(s, LV_SLIDER_MODE_SYMMETRICAL);
+	lv_slider_set_value(s, colour_off[which], LV_ANIM_OFF);
 	lv_obj_set_ext_click_area(s, 20);
 	lv_obj_add_event_cb(s, colour_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)which);
 	lv_obj_add_event_cb(s, colour_released, LV_EVENT_RELEASED, (void *)(intptr_t)which);
@@ -890,12 +892,12 @@ static void build_bar(lv_obj_t *scr) {
 	v = settings_get("seconds");
 	clock_secs = v && !strcmp(v, "yes");
 	clock_layout();
-	colour_defaults(&warmth, &greys);
 	v = settings_get("warmth");
-	if (v && *v) warmth = atoi(v);
+	colour_off[0] = v && *v ? atoi(v) : 0;
 	v = settings_get("greys");
-	if (v && *v) greys = atoi(v);
-	sprite_set_colour(warmth, greys);
+	colour_off[1] = v && *v ? atoi(v) : 0;
+	colour_apply();
+	helper_request("smbios\n", smbios_done, NULL); // (the panel, for its colour; and About's)
 
 	bar_title = lv_label_create(bar);
 	lv_obj_set_style_text_font(bar_title, &lv_font_montserrat_14, 0);
@@ -5159,16 +5161,16 @@ static void about_test_tapped(lv_event_t *e) {
 	test_ask(false);
 }
 
-// What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as About is made (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
-static char ab_screen[32], ab_touch[32], ab_boots[24];
-
 static void smbios_done(char *reply, void *data) {
 	if (!reply || strcmp(helper_reply_status(reply), "ok")) return;
 	char *save = NULL;
 	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
 		char *v = strchr(l, '=');
 		if (!v || !strcmp(++v, "unknown")) continue;
-		if (!strncmp(l, "panel=", 6)) snprintf(ab_screen, sizeof ab_screen, "%s", v);
+		if (!strncmp(l, "panel=", 6)) {
+			snprintf(ab_screen, sizeof ab_screen, "%s", v);
+			colour_panel(v);
+		}
 		else if (!strncmp(l, "touch=", 6)) snprintf(ab_touch, sizeof ab_touch, "%s", v);
 		else if (!strncmp(l, "boots=", 6)) {
 			// 1613 as 1,613
@@ -5250,7 +5252,6 @@ static void about_build(lv_obj_t *parent) {
 	lv_obj_add_flag(about_row[AB_TEST], LV_OBJ_FLAG_CLICKABLE); // (showing only on a test unit)
 	lv_obj_add_event_cb(about_row[AB_TEST], about_test_tapped, LV_EVENT_CLICKED, NULL);
 	about_show();
-	helper_request("smbios\n", smbios_done, NULL);
 }
 
 // The details now (as Settings refreshes): Wi-Fi's row only with a Wi-Fi card, Crystal HD's

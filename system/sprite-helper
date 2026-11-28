@@ -4,7 +4,7 @@
 ## sprite-helper v26.11.28 (22nd November 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
-##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds and nowplaying (yes or no), screensaver and sleep (minutes), saver (a screensaver app's id), warmth (0 to 100) or greys (-50 to 50)
+##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds and nowplaying (yes or no), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own)
 ##    reboot                restart the OpenFrame
 ##    poweroff              switch it off
 ##    wifi-scan             look for Wi-Fi networks: wpa_cli's scan results, one network a line (bssid, frequency, signal dBm, flags, SSID, tab-separated, the SSID escaped as wpa_cli escapes it), then "ok"
@@ -461,8 +461,7 @@ case "$CMD" in
 			calibration) RE='^(-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){5})?$' ;;
 			clock) RE='^(24h|12h)?$' ;;
 			seconds|nowplaying) RE='^(yes|no)?$' ;;
-			warmth) RE='^([0-9]|[1-9][0-9]|100)?$' ;; # mireds warmer than the panel's white
-			greys) RE='^(-?([0-9]|[1-4][0-9]|50))?$' ;; # the greys warmer (to 50) or cooler (to -50) against white
+			warmth|greys) RE='^(-?([0-9]|[1-4][0-9]|50))?$' ;; # warmer (to 50) or cooler (to -50) than the panel's own
 			sleep|screensaver) RE='^(0|1|2|5|10|15|30|60)?$' ;;
 			saver) RE='^([A-Za-z0-9_][A-Za-z0-9_.-]{0,47})?$' ;; # an app's id (app-start's rule)
 			*) answer "error: unknown setting" ;;
