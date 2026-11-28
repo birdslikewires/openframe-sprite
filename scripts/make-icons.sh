@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 LUCIDE=0.460.0
-UI_ICONS="volume-2 sun wifi refresh-cw info power monitor monitor-off server microchip cpu memory-stick hard-drive network clock layout-grid package terminal clapperboard flask-conical airplay radio" # Settings' tabs, then About's details, then Now Playing's sources
+UI_ICONS="volume-2 sun wifi refresh-cw info power monitor monitor-off server microchip cpu memory-stick hard-drive network tv-minimal pointer clock layout-grid package terminal clapperboard flask-conical airplay radio" # Settings' tabs, then About's details, then Now Playing's sources
 # npm's published integrity for that version (npm view lucide-static@0.460.0 dist.integrity)
 LUCIDE_INTEGRITY=sha512-X6pIdg7jVxv7YQ/uR241hwhNiztcAfmj181TbcX7HCxxk/3mGaRtAc6b2ftUvQBufbJE6ehgyzO2uVsa604tWg==
 

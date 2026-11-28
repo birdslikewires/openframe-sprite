@@ -14,6 +14,8 @@
 #define UI_ICON_MEMORY_STICK "\xee\x91\x8a"
 #define UI_ICON_HARD_DRIVE "\xee\x83\xb0"
 #define UI_ICON_NETWORK "\xee\x84\xa9"
+#define UI_ICON_TV_MINIMAL "\xee\x88\x83"
+#define UI_ICON_POINTER "\xee\x87\xa8"
 #define UI_ICON_CLOCK "\xee\x82\x8b"
 #define UI_ICON_LAYOUT_GRID "\xee\x84\x85"
 #define UI_ICON_PACKAGE "\xee\x84\xad"

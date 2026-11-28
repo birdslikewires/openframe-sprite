@@ -563,6 +563,8 @@ upd.sprite_restarts.nover = It restarts in a moment, and carries on where it was
 about.head = ABOUT
 # The details: a row each, its name on the left and what it is on the right
 about.row.model = Model
+about.row.screen = Screen
+about.row.touch = Touch panel
 about.row.firmware = Firmware
 about.row.cpu = Processor
 about.row.memory = Memory
@@ -570,6 +572,7 @@ about.row.storage = Storage
 about.row.ethernet = Ethernet
 about.row.wifi = Wi-Fi
 about.row.up = Up
+about.row.boots = Boots
 about.row.sprite = Interface
 about.row.system = System
 about.row.kernel = Kernel

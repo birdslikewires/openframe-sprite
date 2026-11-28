@@ -146,8 +146,8 @@ static void tile_drop(bool place);
 static void tile_follow(int x, int y);
 static lv_obj_t *bl_slider, *bl_auto;
 // About's details: a row each (an icon, its name, what it is), in a card
-enum { AB_MODEL, AB_FIRMWARE, AB_CPU, AB_MEMORY, AB_STORAGE, AB_ETH, AB_WIFI, AB_UP, AB_SPRITE, AB_SYSTEM,
-       AB_KERNEL, AB_CRYSTALHD, AB_TEST, N_ABOUT };
+enum { AB_MODEL, AB_SCREEN, AB_TOUCH, AB_FIRMWARE, AB_CPU, AB_MEMORY, AB_STORAGE, AB_ETH, AB_WIFI, AB_UP,
+       AB_BOOTS, AB_SPRITE, AB_SYSTEM, AB_KERNEL, AB_CRYSTALHD, AB_TEST, N_ABOUT };
 static lv_obj_t *about_row[N_ABOUT], *about_val[N_ABOUT];
 static void about_show(void);
 static lv_obj_t *bl_hint, *bl_off_row; // automatic brightness: what the range means; off in the dark
@@ -5159,9 +5159,37 @@ static void about_test_tapped(lv_event_t *e) {
 	test_ask(false);
 }
 
+// What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as About is made (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
+static char ab_screen[32], ab_touch[32], ab_boots[24];
+
+static void smbios_done(char *reply, void *data) {
+	if (!reply || strcmp(helper_reply_status(reply), "ok")) return;
+	char *save = NULL;
+	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+		char *v = strchr(l, '=');
+		if (!v || !strcmp(++v, "unknown")) continue;
+		if (!strncmp(l, "panel=", 6)) snprintf(ab_screen, sizeof ab_screen, "%s", v);
+		else if (!strncmp(l, "touch=", 6)) snprintf(ab_touch, sizeof ab_touch, "%s", v);
+		else if (!strncmp(l, "boots=", 6)) {
+			// 1613 as 1,613
+			unsigned long long n = strtoull(v, NULL, 10);
+			char d[24], *o = ab_boots;
+			int len = snprintf(d, sizeof d, "%llu", n);
+			for (int i = 0; i < len; i++) {
+				if (i && (len - i) % 3 == 0) *o++ = ',';
+				*o++ = d[i];
+			}
+			*o = 0;
+		}
+	}
+	about_show();
+}
+
 static void about_build(lv_obj_t *parent) {
 	static const struct { const char *icon, *name; } rows[N_ABOUT] = {
 		[AB_MODEL] = { UI_ICON_MONITOR, STR_ABOUT_ROW_MODEL },
+		[AB_SCREEN] = { UI_ICON_TV_MINIMAL, STR_ABOUT_ROW_SCREEN },
+		[AB_TOUCH] = { UI_ICON_POINTER, STR_ABOUT_ROW_TOUCH },
 		[AB_FIRMWARE] = { UI_ICON_MICROCHIP, STR_ABOUT_ROW_FIRMWARE },
 		[AB_CPU] = { UI_ICON_CPU, STR_ABOUT_ROW_CPU },
 		[AB_MEMORY] = { UI_ICON_MEMORY_STICK, STR_ABOUT_ROW_MEMORY },
@@ -5169,6 +5197,7 @@ static void about_build(lv_obj_t *parent) {
 		[AB_ETH] = { UI_ICON_NETWORK, STR_ABOUT_ROW_ETHERNET },
 		[AB_WIFI] = { UI_ICON_WIFI, STR_ABOUT_ROW_WIFI },
 		[AB_UP] = { UI_ICON_CLOCK, STR_ABOUT_ROW_UP },
+		[AB_BOOTS] = { UI_ICON_POWER, STR_ABOUT_ROW_BOOTS },
 		[AB_SPRITE] = { UI_ICON_LAYOUT_GRID, STR_ABOUT_ROW_SPRITE },
 		[AB_SYSTEM] = { UI_ICON_PACKAGE, STR_ABOUT_ROW_SYSTEM },
 		[AB_KERNEL] = { UI_ICON_TERMINAL, STR_ABOUT_ROW_KERNEL },
@@ -5221,6 +5250,7 @@ static void about_build(lv_obj_t *parent) {
 	lv_obj_add_flag(about_row[AB_TEST], LV_OBJ_FLAG_CLICKABLE); // (showing only on a test unit)
 	lv_obj_add_event_cb(about_row[AB_TEST], about_test_tapped, LV_EVENT_CLICKED, NULL);
 	about_show();
+	helper_request("smbios\n", smbios_done, NULL);
 }
 
 // The details now (as Settings refreshes): Wi-Fi's row only with a Wi-Fi card, Crystal HD's
@@ -5230,7 +5260,7 @@ static void about_show(void) {
 	struct sprite_about a;
 	sysinfo_about(&a);
 	const char *v[N_ABOUT] = {
-		[AB_MODEL] = a.model, [AB_FIRMWARE] = a.firmware, [AB_CPU] = a.cpu, [AB_MEMORY] = a.memory,
+		[AB_MODEL] = a.model, [AB_SCREEN] = ab_screen, [AB_TOUCH] = ab_touch, [AB_BOOTS] = ab_boots, [AB_FIRMWARE] = a.firmware, [AB_CPU] = a.cpu, [AB_MEMORY] = a.memory,
 		[AB_STORAGE] = a.storage, [AB_ETH] = a.eth, [AB_WIFI] = a.wifi, [AB_UP] = a.up,
 		[AB_SPRITE] = a.sprite, [AB_SYSTEM] = a.system, [AB_KERNEL] = a.kernel,
 		[AB_CRYSTALHD] = a.crystalhd, [AB_TEST] = a.test_unit ? STR_ABOUT_TEST_UNIT : "",
