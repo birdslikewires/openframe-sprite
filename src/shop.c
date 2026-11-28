@@ -252,8 +252,9 @@ void shop_job_read(struct shop_job *j) {
 		else if (!strcmp(k, "percent")) j->percent = atoi(v);
 		else if (!strcmp(k, "reason")) snprintf(j->reason, sizeof j->reason, "%s", v);
 	}
-	struct stat st;
-	bool stale = access(JOB_UNIT, F_OK) != 0 && fstat(fileno(f), &st) == 0 &&
+	// (the unit's entry is a link to its invocation id, which names no file: lstat, as anything that follows it finds nothing)
+	struct stat st, unit;
+	bool stale = lstat(JOB_UNIT, &unit) != 0 && fstat(fileno(f), &st) == 0 &&
 		(time(NULL) - st.st_mtime > JOB_START_S || time(NULL) < st.st_mtime);
 	fclose(f);
 	j->state = !strcmp(state, "running") ? (stale ? SHOP_JOB_NONE : SHOP_JOB_RUNNING) :

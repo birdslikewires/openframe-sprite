@@ -6056,7 +6056,16 @@ static void shop_row(lv_obj_t *panel, struct shop_app *a) {
 static void shop_refresh(void);
 static void shop_retry_clicked(lv_event_t *e) { shop_refresh(); shop_render(); }
 
+static void shop_build_tab(int t);
+// A tab made again, where it was scrolled to (a job's start and end redraw every list)
 static void shop_render_tab(int t) {
+	int32_t y = lv_obj_get_scroll_y(shop_panel[t]);
+	shop_build_tab(t);
+	lv_obj_update_layout(shop_panel[t]);
+	lv_obj_scroll_to_y(shop_panel[t], y, LV_ANIM_OFF);
+}
+
+static void shop_build_tab(int t) {
 	lv_obj_t *p = shop_panel[t];
 	lv_obj_clean(p);
 	if (t != SHOP_INSTALLED && shop_lists_age() < 0) { // never fetched
@@ -6095,7 +6104,16 @@ static void shop_render_tab(int t) {
 
 /* an app's page */
 
+static void shop_page_build(void);
+// An app's page made again, where it was scrolled to (shop_page_open starts it at the top)
 static void shop_page_render(void) {
+	int32_t y = lv_obj_get_scroll_y(page_shopapp);
+	shop_page_build();
+	lv_obj_update_layout(page_shopapp);
+	lv_obj_scroll_to_y(page_shopapp, y, LV_ANIM_OFF);
+}
+
+static void shop_page_build(void) {
 	lv_obj_clean(shop_app_head);
 	lv_obj_clean(shop_app_body);
 	struct shop_app *a = shop_page_id[0] ? shop_find(shop_page_id) : NULL;
