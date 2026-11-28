@@ -1146,11 +1146,65 @@ static void splash_done(char *reply, void *ctx) {
 	wlr_log(WLR_INFO, "boot splash: %s", helper_reply_status(reply));
 }
 
+/* ---- colour: the white point, warmer than the panel's own ---- */
+
+// The OpenFrame's panel shows white cold (bluish), and its greys colder still (its blue is relatively stronger in the middle of its range than at the top). The correction is a gamma table in the display hardware, applied as the pipe sends each pixel to the panel, so it costs drawing nothing. Warmth: each channel scaled by a blackbody's colour at a temperature that many mireds below 6500 K (a mired, a million over the temperature, is about an even step to the eye), as Night Shift and gammastep work; 0 is the panel as it is, 100 about 3,900 K. Greys: blue's curve bent by a power, black and white left where they are, from 0.5 (-50, cooler greys) through 1 (0) to 2 (50, warmer), even steps of the power's logarithm (1.3, which once was the most, too little for the OF1's panel).
+static int warmth_want, warmth_set, greys_want, greys_set; // what's asked for, and what the hardware has (0 as it starts)
+
+// A blackbody's colour at t kelvin, each channel 0 to 255 (Tanner Helland's fit, good to a few per cent from 1,000 K to 40,000 K)
+static void blackbody(double t, double rgb[3]) {
+	t /= 100;
+	rgb[0] = t <= 66 ? 255 : 329.698727446 * pow(t - 60, -0.1332047592);
+	rgb[1] = t <= 66 ? 99.4708025861 * log(t) - 161.1195681661 : 288.1221695283 * pow(t - 60, -0.0755148492);
+	rgb[2] = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * log(t - 10) - 305.0447927307;
+	for (int i = 0; i < 3; i++) rgb[i] = rgb[i] < 0 ? 0 : rgb[i] > 255 ? 255 : rgb[i];
+}
+
+void sprite_set_colour(int warmth, int greys) {
+	warmth_want = warmth < 0 ? 0 : warmth > 100 ? 100 : warmth;
+	greys_want = greys < -50 ? -50 : greys > 50 ? 50 : greys;
+	if (S.output && (warmth_want != warmth_set || greys_want != greys_set)) wlr_output_schedule_frame(S.output);
+}
+
+// Puts the table for warmth_want and greys_want into a commit; false if the output has no gamma table
+static bool warmth_state(struct wlr_output *wo, struct wlr_output_state *st) {
+	size_t n = wlr_output_get_gamma_size(wo);
+	if (n < 2) return false;
+	if (!warmth_want && !greys_want) return wlr_output_state_set_gamma_lut(st, 0, NULL, NULL, NULL); // (the panel as it is: no table)
+	double ref[3], at[3], gain[3];
+	blackbody(6500, ref);
+	blackbody(1e6 / (1e6 / 6500 + warmth_want), at);
+	double top = 0;
+	for (int c = 0; c < 3; c++) { gain[c] = at[c] / ref[c]; if (gain[c] > top) top = gain[c]; }
+	uint16_t *lut = malloc(3 * n * sizeof *lut);
+	if (!lut) return false;
+	double bend = pow(2, greys_want / 50.0); // (blue's power)
+	for (int c = 0; c < 3; c++)
+		for (size_t i = 0; i < n; i++) {
+			double x = (double)i / (n - 1);
+			if (c == 2) x = pow(x, bend);
+			lut[c * n + i] = (uint16_t)lround(x * gain[c] / top * 65535);
+		}
+	bool ok = wlr_output_state_set_gamma_lut(st, n, lut, lut + n, lut + 2 * n);
+	free(lut);
+	return ok;
+}
+
 static void output_frame(struct wl_listener *l, void *data) {
 	struct output *o = wl_container_of(l, o, frame);
 	struct wlr_scene_output *so = wlr_scene_get_scene_output(S.scene, o->wlr);
 	shell_frame();
-	wlr_scene_output_commit(so, NULL);
+	if (warmth_want != warmth_set || greys_want != greys_set) {
+		// the new table goes with this frame (wlr_scene_output_commit, with it added)
+		struct wlr_output_state st;
+		wlr_output_state_init(&st);
+		if (!wlr_scene_output_build_state(so, &st, NULL)) wlr_log(WLR_ERROR, "colour: no frame to put the table with");
+		else if (!warmth_state(o->wlr, &st)) { warmth_set = warmth_want, greys_set = greys_want; wlr_output_commit_state(o->wlr, &st); } // (no gamma table here: nothing to do)
+		else if (wlr_output_commit_state(o->wlr, &st)) warmth_set = warmth_want, greys_set = greys_want;
+		else wlr_log(WLR_ERROR, "colour: the output refused the table");
+		wlr_output_state_finish(&st);
+	} else
+		wlr_scene_output_commit(so, NULL);
 	// The boot splash (Plymouth, put aside as sprite.service started, its picture still up)
 	// goes once Sprite's first frame is on the screen in its place: only root may end it
 	static bool splash_ended;

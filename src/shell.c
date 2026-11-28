@@ -388,6 +388,68 @@ static const lv_font_t *icon_text(const struct sprite_app *a, char *buf, size_t 
 // in the bar moves as the time changes. It's updated just after each second begins, and only
 // redrawn when what it shows changes.
 static bool clock_24 = true, clock_secs = false;
+// The screen's colour (main.c's gamma table): white warmer than the panel's own by this many mireds (interface.txt's warmth=, 0 to 100), and the greys warmer or cooler against it (greys=, -50 to 50). Each has a slider in Display and another over the test patterns, kept in step, the screen changing as they're dragged.
+// Empty in interface.txt, each is the model's own: set by eye against a good screen, from where the unit's usually seen (its TN panel's colour changes with the angle). An OpenFrame 2 has a different panel, and none yet.
+static int warmth, greys;
+static void colour_defaults(int *w, int *g) {
+	char m[48] = "";
+	FILE *f = fopen("/sys/class/dmi/id/product_name", "r");
+	if (f) {
+		if (!fgets(m, sizeof m, f)) *m = 0;
+		fclose(f);
+	}
+	*w = *g = 0;
+	if (!strncmp(m, "OpenFrame 1", 11)) *w = 17, *g = 23;
+}
+static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
+
+static void colour_changed(lv_event_t *e) {
+	lv_obj_t *s = lv_event_get_target(e);
+	int which = (int)(intptr_t)lv_event_get_user_data(e), v = lv_slider_get_value(s);
+	if (which) greys = v;
+	else warmth = v;
+	for (int i = 0; i < 2; i++)
+		if (colour_sl[i][which] && colour_sl[i][which] != s) lv_slider_set_value(colour_sl[i][which], v, LV_ANIM_OFF);
+	sprite_set_colour(warmth, greys);
+}
+
+static void colour_released(lv_event_t *e) {
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	char v[8];
+	snprintf(v, sizeof v, "%d", which ? greys : warmth);
+	settings_set(which ? "greys" : "warmth", v);
+}
+
+// A row: the setting's name, then its slider (greys' from the middle)
+static void colour_row(lv_obj_t *parent, int place, int which) {
+	lv_obj_t *row = lv_obj_create(parent);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_PCT(100), 48);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, 24 + SLIDER_ROOM(BL_SLIDER_H), 0);
+	lv_obj_set_style_pad_right(row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	lv_obj_t *l = lv_label_create(row);
+	lv_label_set_text(l, which ? STR_DISPLAY_GREYS : STR_DISPLAY_WARMTH);
+	lv_obj_set_width(l, 140); // (both sliders in line)
+	lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+	lv_obj_t *s = lv_slider_create(row);
+	lv_obj_set_height(s, BL_SLIDER_H);
+	lv_obj_set_flex_grow(s, 1);
+	if (which) {
+		lv_slider_set_range(s, -50, 50);
+		lv_slider_set_mode(s, LV_SLIDER_MODE_SYMMETRICAL);
+	} else {
+		lv_slider_set_range(s, 0, 100);
+	}
+	lv_slider_set_value(s, which ? greys : warmth, LV_ANIM_OFF);
+	lv_obj_set_ext_click_area(s, 20);
+	lv_obj_add_event_cb(s, colour_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)which);
+	lv_obj_add_event_cb(s, colour_released, LV_EVENT_RELEASED, (void *)(intptr_t)which);
+	lv_obj_add_event_cb(s, colour_released, LV_EVENT_PRESS_LOST, (void *)(intptr_t)which);
+	colour_sl[place][which] = s;
+}
 static int upd_hour = 3;          // when the OpenFrame updates (of-update status time=); 03:00 until it says
 static void upd_hour_set(int h);
 static lv_timer_t *clock_timer;
@@ -828,6 +890,12 @@ static void build_bar(lv_obj_t *scr) {
 	v = settings_get("seconds");
 	clock_secs = v && !strcmp(v, "yes");
 	clock_layout();
+	colour_defaults(&warmth, &greys);
+	v = settings_get("warmth");
+	if (v && *v) warmth = atoi(v);
+	v = settings_get("greys");
+	if (v && *v) greys = atoi(v);
+	sprite_set_colour(warmth, greys);
 
 	bar_title = lv_label_create(bar);
 	lv_obj_set_style_text_font(bar_title, &lv_font_montserrat_14, 0);
@@ -2490,6 +2558,149 @@ static void cal_show_cross(void) {
 	lv_label_set_text_fmt(l, STR_DISPLAY_CALIBRATE_TAP, cal_i + 1, CAL_N);
 	lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
 	lv_obj_align(l, LV_ALIGN_CENTER, 0, cal_pts[cal_i][1] == 240 ? 60 : 0);
+}
+
+/* ---- test patterns: known pixel values, full screen, for judging the panel (and the colour table, which they go through like everything else) by eye ---- */
+
+static lv_obj_t *tp, *tp_img, *tp_marks, *tp_cap, *tp_panel; // the screen, its picture, labels on it, the page's caption, the colour's sliders
+static lv_draw_buf_t *tp_buf;
+static int tp_page;
+#define TP_PAGES 4
+
+static void tp_rect(int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint8_t b) {
+	for (int y = y0; y < y1; y++) {
+		uint8_t *p = tp_buf->data + (size_t)y * tp_buf->header.stride + (size_t)x0 * 4;
+		for (int x = x0; x < x1; x++, p += 4) p[0] = b, p[1] = g, p[2] = r, p[3] = 255;
+	}
+}
+
+static void tp_mark(int x, int y, const char *s) {
+	lv_obj_t *l = lv_label_create(tp_marks);
+	lv_label_set_text(l, s);
+	lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(l, lv_color_white(), 0);
+	lv_obj_set_style_bg_color(l, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_hor(l, 6, 0);
+	lv_obj_set_style_pad_ver(l, 2, 0);
+	lv_obj_update_layout(l);
+	lv_obj_set_pos(l, x - lv_obj_get_width(l) / 2, y);
+}
+
+static void tp_draw(void) {
+	const int W = SPRITE_W, H = SPRITE_H;
+	const char *cap = "";
+	lv_obj_clean(tp_marks);
+	tp_rect(0, 0, W, H, 0, 0, 0);
+	switch (tp_page) {
+	case 0: // grey in 16 steps, then the darkest 16 (0 to 30) and the lightest (225 to 255), each a step of 2
+		for (int i = 0; i < 16; i++) {
+			int x0 = i * W / 16, x1 = (i + 1) * W / 16, v = i * 17, d = i * 2, l = 225 + i * 2;
+			tp_rect(x0, 0, x1, 200, v, v, v);
+			tp_rect(x0, 200, x1, 340, d, d, d);
+			tp_rect(x0, 340, x1, H, l, l, l);
+		}
+		cap = STR_TEST_STEPS;
+		break;
+	case 1: // grey, red, green and blue, 0 to 255 across
+		for (int x = 0; x < W; x++) {
+			int v = x * 255 / (W - 1);
+			tp_rect(x, 0, x + 1, H / 4, v, v, v);
+			tp_rect(x, H / 4, x + 1, H / 2, v, 0, 0);
+			tp_rect(x, H / 2, x + 1, 3 * H / 4, 0, v, 0);
+			tp_rect(x, 3 * H / 4, x + 1, H, 0, 0, v);
+		}
+		cap = STR_TEST_RAMPS;
+		break;
+	case 2: { // lines, black and white, averaging half the light; squares of the grey that gives half at each gamma
+		for (int y = 0; y < H; y++) tp_rect(0, y, W, y + 1, y & 1 ? 255 : 0, y & 1 ? 255 : 0, y & 1 ? 255 : 0);
+		static const double g[] = { 1.8, 2.0, 2.2, 2.4, 2.6 };
+		for (int i = 0; i < 5; i++) {
+			int v = (int)lround(255 * pow(0.5, 1 / g[i])), x0 = 40 + i * 152;
+			tp_rect(x0, 130, x0 + 112, 242, v, v, v);
+			char s[8];
+			snprintf(s, sizeof s, "%.1f", g[i]);
+			tp_mark(x0 + 56, 252, s);
+		}
+		cap = STR_TEST_GAMMA;
+		break;
+	}
+	default: // white
+		tp_rect(0, 0, W, H, 255, 255, 255);
+		cap = STR_TEST_WHITE;
+	}
+	lv_image_cache_drop(tp_buf);
+	lv_obj_invalidate(tp_img);
+	// the caption, then out of the way
+	// the colour's sliders over the gamma and white pages, the caption then at the top
+	bool sliders = tp_page >= 2;
+	if (sliders) lv_obj_remove_flag(tp_panel, LV_OBJ_FLAG_HIDDEN);
+	else lv_obj_add_flag(tp_panel, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_align(tp_cap, sliders ? LV_ALIGN_TOP_MID : LV_ALIGN_BOTTOM_MID, 0, sliders ? 24 : -24);
+	lv_label_set_text(tp_cap, cap);
+	lv_anim_delete(tp_cap, NULL);
+	lv_obj_set_style_opa(tp_cap, LV_OPA_COVER, 0);
+	lv_obj_fade_out(tp_cap, 400, 4000);
+}
+
+static void tp_close(void) {
+	if (!tp) return;
+	lv_anim_delete(tp_cap, NULL);
+	lv_obj_delete(tp);
+	tp = NULL;
+	colour_sl[1][0] = colour_sl[1][1] = NULL;
+	lv_image_cache_drop(tp_buf);
+	lv_draw_buf_destroy(tp_buf);
+	tp_buf = NULL;
+}
+
+static void tp_tapped(lv_event_t *e) {
+	if (++tp_page >= TP_PAGES) tp_close();
+	else tp_draw();
+}
+
+static void tp_open(lv_event_t *e) {
+	if (tp) return;
+	tp_buf = lv_draw_buf_create(SPRITE_W, SPRITE_H, LV_COLOR_FORMAT_XRGB8888, 0);
+	if (!tp_buf) return;
+	tp = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(tp);
+	lv_obj_set_size(tp, SPRITE_W, SPRITE_H);
+	lv_obj_add_flag(tp, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(tp, tp_tapped, LV_EVENT_CLICKED, NULL);
+	tp_img = lv_image_create(tp);
+	lv_image_set_src(tp_img, tp_buf);
+	lv_obj_remove_flag(tp_img, LV_OBJ_FLAG_CLICKABLE);
+	tp_marks = lv_obj_create(tp);
+	lv_obj_remove_style_all(tp_marks);
+	lv_obj_set_size(tp_marks, SPRITE_W, SPRITE_H);
+	lv_obj_remove_flag(tp_marks, LV_OBJ_FLAG_CLICKABLE);
+	tp_cap = lv_label_create(tp);
+	lv_obj_set_width(tp_cap, SPRITE_W - 120);
+	lv_label_set_long_mode(tp_cap, LV_LABEL_LONG_WRAP);
+	lv_obj_set_style_text_align(tp_cap, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(tp_cap, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(tp_cap, lv_color_white(), 0);
+	lv_obj_set_style_bg_color(tp_cap, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(tp_cap, LV_OPA_80, 0);
+	lv_obj_set_style_radius(tp_cap, 8, 0);
+	lv_obj_set_style_pad_all(tp_cap, 10, 0);
+	tp_panel = lv_obj_create(tp);
+	lv_obj_remove_style_all(tp_panel);
+	lv_obj_set_size(tp_panel, SPRITE_W - 80, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_color(tp_panel, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(tp_panel, LV_OPA_90, 0);
+	lv_obj_set_style_radius(tp_panel, 12, 0);
+	lv_obj_set_style_pad_hor(tp_panel, 20, 0);
+	lv_obj_set_style_pad_ver(tp_panel, 8, 0);
+	lv_obj_set_flex_flow(tp_panel, LV_FLEX_FLOW_COLUMN);
+	lv_obj_add_flag(tp_panel, LV_OBJ_FLAG_CLICKABLE); // (a touch on it isn't a tap for the next page)
+	lv_obj_remove_flag(tp_panel, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_align(tp_panel, LV_ALIGN_BOTTOM_MID, 0, -16);
+	colour_row(tp_panel, 1, 0);
+	colour_row(tp_panel, 1, 1);
+	tp_page = 0;
+	tp_draw();
 }
 
 static void cal_start(lv_event_t *e) {
@@ -5311,6 +5522,17 @@ static void build_settings(lv_obj_t *scr) {
 	bl_off_row = switch_row(pd, STR_DISPLAY_DARK_OFF, true, bl_off_changed);
 	lv_obj_set_style_pad_right(bl_off_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0); // its switch under Auto's (that row's inset for the knob)
 	lv_obj_add_flag(bl_off_row, LV_OBJ_FLAG_HIDDEN);
+	// Colour: the white point (the panel's is cold) and the greys against it
+	section(pd, STR_DISPLAY_HEAD_COLOUR);
+	colour_row(pd, 0, 0);
+	colour_row(pd, 0, 1);
+	lv_obj_t *wh = lv_label_create(pd);
+	lv_label_set_text(wh, STR_DISPLAY_WARMTH_NOTE);
+	lv_obj_set_width(wh, LV_PCT(100));
+	lv_obj_set_style_margin_top(wh, -HINT_GAP, 0);
+	lv_obj_set_style_text_font(wh, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(wh, lv_color_hex(C_DIM), 0);
+	button(button_row(pd), LV_SYMBOL_IMAGE "  " STR_DISPLAY_TEST, BUTTON_OTHER, tp_open, NULL);
 	idle_build(pd);
 	saver_build(pd);
 	// The clock's format (and, later, the time zone): after brightness, before touch (Time had

@@ -25,6 +25,12 @@ saver=
 # Now Playing: while music plays from a service such as Shairport Sync, what's playing shows in place of the screensaver, and comes up by itself as the music starts if the screen's been left alone for half a minute: nowplaying=yes (the default) or no.
 nowplaying=yes
 
+# The screen's colour: its white this much warmer than the panel shows it, from 0 (the panel as it is, cold) to 100 (about 3,900 K), in mireds; empty for the OpenFrame's own (17 on an OpenFrame 1). Settings on the screen changes this too.
+warmth=
+
+# The screen's greys against its white: warmer (to 50) or cooler (to -50), from 0 (as the panel has them); empty for the OpenFrame's own (23 on an OpenFrame 1). Settings on the screen changes this too.
+greys=
+
 # The screen turns off once it's been left untouched this many minutes: sleep=0 (never, the
 # default), 1, 2, 5, 10, 15, 30 or 60. A tap turns it back on, at the screensaver if it was
 # showing (another tap ends that). Settings on the screen changes this too.

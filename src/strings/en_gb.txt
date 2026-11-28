@@ -253,6 +253,19 @@ display.sleep = Screen off after
 display.sleep.never = Never
 display.sleep.min = %d min
 display.sleep.hour = 1 hour
+# A heading over the screen's colour, under brightness
+display.head.colour = COLOUR
+# Sliders: the screen's white, from as the panel has it (left) to warmer (right); and its greys against that, cooler (left) or warmer (right) from the middle; and their note
+display.warmth = Warmth
+display.greys = Grey balance
+display.warmth.note = Warmth sets the colour of white, which this panel shows cold, and grey balance the greys against it. The test patterns have both, to set from where you usually see the screen.
+# Button: full-screen test patterns, a tap for each, to judge the screen by
+display.test = Test patterns
+# Each pattern's caption (it fades after a few seconds)
+test.steps = Every step should look different from its neighbours, the darkest and lightest included. Tap for the next.
+test.ramps = Each should be smooth from end to end, with no bands, and the grey with no tint. Tap for the next.
+test.gamma = From a step back, the square that disappears into the lines shows the screen's gamma (2.2 is ideal). Grey balance makes the squares the colour of the lines. Tap for the next.
+test.white = White, to compare with paper or another screen: Warmth sets its colour. Tap to finish.
 # A heading over the choice of screensaver (only when one's been installed from the Shop) and
 # Now Playing's switch, and the built-in screensaver, first in the list
 display.head.saver = SCREENSAVER
