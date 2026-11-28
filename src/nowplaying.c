@@ -81,6 +81,8 @@ static uint32_t chunk_next, chunk_count, chunk_type, chunk_code;
 static bool chunk_ok; // an item's chunks are coming, in turn
 
 static void np_refresh(void);
+static void session_forget(void);
+static void art_keep(const uint8_t *d, size_t n);
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint32_t code4(const char *s) { return be32((const uint8_t *)s); }
@@ -165,6 +167,7 @@ static void drop_art(void) {
 	art_retire(np.art);
 	np.art = NULL;
 	np.art_hash = 0;
+	art_keep(NULL, 0);
 }
 
 static void clear_all(void) {
@@ -173,6 +176,7 @@ static void clear_all(void) {
 	np.heartbeat = false;
 	np.active = np.playing = false;
 	drop_art();
+	session_forget();
 }
 
 /* ---- artwork: JPEG or PNG, decoded (JPEG scaled down as it's decoded), then cropped to a
@@ -266,6 +270,7 @@ static void set_art(const uint8_t *d, size_t n) {
 	art_retire(np.art);
 	np.art = b;
 	np.art_hash = hash;
+	art_keep(d, n);
 	// the background: the picture's average colour, darkened well under the text
 	uint32_t n2 = NP_ART * NP_ART, bl = sum[0] / n2, g = sum[1] / n2, r = sum[2] / n2;
 	np.tint = (r * 35 / 100 + 0x13 * 65 / 100) << 16 | (g * 35 / 100 + 0x19 * 65 / 100) << 8 | (bl * 35 / 100 + 0x20 * 65 / 100);
@@ -489,10 +494,92 @@ static void sender_load(void) {
 	set_str(np.out_fmt, sizeof np.out_fmt, (const uint8_t *)line[2], strlen(line[2]));
 }
 
+// The session too, as it changes (its details and where it's got to, and the artwork as it came), so a Sprite started again part way through one (an update, say) picks it up from shairport-sync's next heartbeat, rather than showing nothing till the next track. Gone as the session ends.
+static bool keep_path(char *p, size_t n, const char *what) {
+	const char *d = getenv("XDG_RUNTIME_DIR");
+	if (!d || !d[0]) return false;
+	snprintf(p, n, "%s/sprite-nowplaying-%s", d, what);
+	return true;
+}
+
+static void session_keep(void) {
+	char p[256];
+	if (!np.active || !keep_path(p, sizeof p, "session")) return;
+	FILE *f = fopen(p, "w");
+	if (!f) return;
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	fprintf(f, "%s\n%s\n%s\n%s\n%s\n%.3f %d %d %.3f %lld\n", np.title, np.artist, np.album, np.playlist, np.item,
+		np.duration, np.live, np.playing, elapsed_now(), (long long)now.tv_sec);
+	fclose(f);
+}
+
+// (NULL: there's none now)
+static void art_keep(const uint8_t *d, size_t n) {
+	char p[256];
+	if (!keep_path(p, sizeof p, "art")) return;
+	if (!d) { unlink(p); return; }
+	FILE *f = fopen(p, "wb");
+	if (!f) return;
+	if (fwrite(d, 1, n, f) != n) { fclose(f); unlink(p); return; }
+	fclose(f);
+}
+
+static void session_forget(void) {
+	char p[256];
+	if (keep_path(p, sizeof p, "session")) unlink(p);
+	art_keep(NULL, 0);
+}
+
+// Picks up a session that was going as Sprite started (from what's kept, if anything is): playing, as a heartbeat only comes while it is
+static void session_resume(void) {
+	char p[256], line[6][256];
+	int got = 0;
+	FILE *f = keep_path(p, sizeof p, "session") ? fopen(p, "r") : NULL;
+	if (f) {
+		for (got = 0; got < 6 && fgets(line[got], sizeof line[got], f); got++) line[got][strcspn(line[got], "\n")] = 0;
+		fclose(f);
+	}
+	double dur = 0, el = 0;
+	int live = 0, was_playing = 0;
+	long long then = 0;
+	if (got == 6 && sscanf(line[5], "%lf %d %d %lf %lld", &dur, &live, &was_playing, &el, &then) == 5) {
+		set_str(np.title, sizeof np.title, (const uint8_t *)line[0], strlen(line[0]));
+		set_str(np.artist, sizeof np.artist, (const uint8_t *)line[1], strlen(line[1]));
+		set_str(np.album, sizeof np.album, (const uint8_t *)line[2], strlen(line[2]));
+		set_str(np.playlist, sizeof np.playlist, (const uint8_t *)line[3], strlen(line[3]));
+		set_str(np.item, sizeof np.item, (const uint8_t *)line[4], strlen(line[4]));
+		np.live = live;
+		// on from where it was, by the time since, if it was playing (a day at most: the clock may have been set meanwhile)
+		struct timespec now;
+		clock_gettime(CLOCK_REALTIME, &now);
+		double since = (double)(now.tv_sec - then);
+		if (was_playing && since > 0 && since < 86400) el += since;
+		progress_at(el, dur > 0 && dur < 86400 ? dur : 0);
+		FILE *a = keep_path(p, sizeof p, "art") ? fopen(p, "rb") : NULL;
+		uint8_t *buf = a ? malloc(NP_ITEM_MAX) : NULL;
+		if (buf) {
+			size_t n = fread(buf, 1, NP_ITEM_MAX, a);
+			if (n) set_art(buf, n);
+			free(buf);
+		}
+		if (a) fclose(a);
+	}
+	if (np_log) fprintf(stderr, "sprite: now playing: a heartbeat with no session: picked up%s\n", got == 6 ? " from what was kept" : ", with nothing kept");
+	np.active = true;
+	set_playing(true);
+	np_refresh();
+	shell_nowplaying_changed();
+}
+
 static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 	bool starts = false; // it says something's playing: a session starts, if one hasn't
 	np.heard = lv_tick_get();
-	if (type == code4("ssnc") && code == code4("phbt")) { np.heartbeat = true; return; }
+	if (type == code4("ssnc") && code == code4("phbt")) {
+		np.heartbeat = true;
+		if (!np.active) session_resume(); // (Sprite started part way through)
+		return;
+	}
 	if (np_log) fprintf(stderr, "sprite: now playing: %.4s %.4s, %zu bytes\n", (const char *)&(uint32_t){ __builtin_bswap32(type) }, (const char *)&(uint32_t){ __builtin_bswap32(code) }, n);
 	if (type == code4("core")) {
 		if (code == code4("minm")) set_str(np.title, sizeof np.title, d, n);
@@ -557,6 +644,7 @@ static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 	if (!np.active) return;
 	np_refresh();
 	shell_nowplaying_changed();
+	session_keep();
 }
 
 static int np_readable(int fd, uint32_t mask, void *data) {
