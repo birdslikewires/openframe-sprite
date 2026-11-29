@@ -403,12 +403,16 @@ static void smbios_done(char *reply, void *data);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
 static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
 
-static void colour_apply(void) { sprite_set_colour(colour_base[0] + colour_off[0], colour_base[1] + colour_off[1]); }
+// Nothing's applied till the panel's known (colour_panel, from smbios_done): applied before, a Samsung showed Sharp's table for the helper's reply's time, between the kernel's Samsung one and its own
+static bool colour_known;
+static void colour_apply(void) { if (colour_known) sprite_set_colour(colour_base[0] + colour_off[0], colour_base[1] + colour_off[1]); }
 
+// (NULL: the firmware doesn't say, or couldn't be asked; a Sharp, as most are)
 static void colour_panel(const char *maker) {
-	bool samsung = !strcmp(maker, "Samsung");
+	bool samsung = maker && !strcmp(maker, "Samsung");
 	colour_base[0] = samsung ? 15 : 17;
 	colour_base[1] = samsung ? 6 : 23;
+	colour_known = true;
 	colour_apply();
 }
 
@@ -5237,7 +5241,8 @@ static void about_test_tapped(lv_event_t *e) {
 }
 
 static void smbios_done(char *reply, void *data) {
-	if (!reply || strcmp(helper_reply_status(reply), "ok")) return;
+	if (!reply || strcmp(helper_reply_status(reply), "ok")) { colour_panel(NULL); return; }
+	bool panel = false;
 	char *save = NULL;
 	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
 		char *v = strchr(l, '=');
@@ -5245,6 +5250,7 @@ static void smbios_done(char *reply, void *data) {
 		if (!strncmp(l, "panel=", 6)) {
 			snprintf(ab_screen, sizeof ab_screen, "%s", v);
 			colour_panel(v);
+			panel = true;
 		}
 		else if (!strncmp(l, "touch=", 6)) snprintf(ab_touch, sizeof ab_touch, "%s", v);
 		else if (!strncmp(l, "boots=", 6)) {
@@ -5259,6 +5265,7 @@ static void smbios_done(char *reply, void *data) {
 			*o = 0;
 		}
 	}
+	if (!panel) colour_panel(NULL);
 	about_show();
 }
 

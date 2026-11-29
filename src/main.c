@@ -1188,7 +1188,8 @@ static void splash_done(char *reply, void *ctx) {
 /* ---- colour: the white point, warmer than the panel's own ---- */
 
 // The OpenFrame's panel shows white cold (bluish), and its greys colder still (its blue is relatively stronger in the middle of its range than at the top). The correction is a gamma table in the display hardware, applied as the pipe sends each pixel to the panel, so it costs drawing nothing. Warmth: each channel scaled by a blackbody's colour at a temperature that many mireds below 6500 K (a mired, a million over the temperature, is about an even step to the eye), as Night Shift and gammastep work; 0 is the panel as it is, -50 cooler, about 9,600 K, and 150 about 3,300 K (a panel's own, shell.c's, with its slider's 50 either side). Greys: blue's curve bent by a power, black and white left where they are, from 0.25 (-100, cooler greys) through 1 (0) to 4 (100, warmer), even steps of the power's logarithm.
-static int warmth_want, greys_want, warmth_set = INT_MIN, greys_set = INT_MIN; // what's asked for, and what the hardware has (unknown as it starts: a restart may find a table loaded, so the first frame always writes one, or none)
+static int warmth_want, greys_want, warmth_set = INT_MIN, greys_set = INT_MIN; // what's asked for, and what the hardware has (unknown as it starts: a restart may find a table loaded, so the first frame after one's asked for always writes it, or none)
+static bool colour_asked; // nothing's written till the shell asks, once it knows the panel: till then the table the kernel loaded for the boot splash (the right panel's) stays, rather than one for the wrong panel, or none
 
 // A blackbody's colour at t kelvin, each channel 0 to 255 (Tanner Helland's fit, good to a few per cent from 1,000 K to 40,000 K)
 static void blackbody(double t, double rgb[3]) {
@@ -1200,6 +1201,7 @@ static void blackbody(double t, double rgb[3]) {
 }
 
 void sprite_set_colour(int warmth, int greys) {
+	colour_asked = true;
 	warmth_want = warmth < -50 ? -50 : warmth > 150 ? 150 : warmth; // (a panel's own, and the sliders' 50 either side)
 	greys_want = greys < -100 ? -100 : greys > 100 ? 100 : greys;
 	if (S.output && (warmth_want != warmth_set || greys_want != greys_set)) wlr_output_schedule_frame(S.output);
@@ -1233,7 +1235,7 @@ static void output_frame(struct wl_listener *l, void *data) {
 	struct output *o = wl_container_of(l, o, frame);
 	struct wlr_scene_output *so = wlr_scene_get_scene_output(S.scene, o->wlr);
 	shell_frame();
-	if (warmth_want != warmth_set || greys_want != greys_set) {
+	if (colour_asked && (warmth_want != warmth_set || greys_want != greys_set)) {
 		// the new table goes with this frame (wlr_scene_output_commit, with it added)
 		struct wlr_output_state st;
 		wlr_output_state_init(&st);
