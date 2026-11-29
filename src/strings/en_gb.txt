@@ -261,6 +261,24 @@ display.greys = Grey balance
 display.warmth.note = Warmth sets the colour of white and grey balance the greys against it, the middle of each being the OpenFrame's own. The test patterns have both, to set from where you usually see the screen.
 # Button: full-screen test patterns, a tap for each, to judge the screen by
 display.test = Test patterns
+# Display's keyboard section: its heading, the row's name, and each layout as the stepper shows it
+display.head.keyboard = KEYBOARD
+display.keyboard = Keyboard layout
+kb.gb = UK
+kb.us = US
+kb.ie = Irish
+kb.de = German
+kb.fr = French
+kb.es = Spanish
+kb.it = Italian
+kb.nl = Dutch
+kb.pt = Portuguese
+kb.se = Swedish
+kb.no = Norwegian
+kb.dk = Danish
+kb.fi = Finnish
+kb.ch = Swiss
+kb.be = Belgian
 display.colour_reset = Reset
 # Each pattern's caption (it fades after a few seconds)
 test.steps = Every step should look different from its neighbours, the darkest and lightest included. Tap for the next.

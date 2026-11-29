@@ -5001,6 +5001,55 @@ bool shell_clock_24(void) { return clock_24; }
 static bool unseen(void) { return sleeping || screensaver_active(); }
 
 // The rows in Display's brightness section: each its time, with a stepper
+// The keyboard's layout: what a keyboard plugged in types, in apps and in Sprite, interface.txt's keyboard= (an xkb layout), UK unless chosen; a stepper, as the screensaver's times
+static const struct { const char *code, *name; } kb_layouts[] = {
+	{ "gb", STR_KB_GB }, { "us", STR_KB_US }, { "ie", STR_KB_IE }, { "de", STR_KB_DE }, { "fr", STR_KB_FR },
+	{ "es", STR_KB_ES }, { "it", STR_KB_IT }, { "nl", STR_KB_NL }, { "pt", STR_KB_PT }, { "se", STR_KB_SE },
+	{ "no", STR_KB_NO }, { "dk", STR_KB_DK }, { "fi", STR_KB_FI }, { "ch", STR_KB_CH }, { "be", STR_KB_BE },
+};
+#define N_KB (int)(sizeof kb_layouts / sizeof kb_layouts[0])
+static int kb_i;
+static lv_obj_t *kb_label;
+
+static void kb_step(lv_event_t *e) {
+	kb_i += lv_event_get_user_data(e) ? 1 : -1;
+	if (kb_i < 0) kb_i = 0;
+	if (kb_i > N_KB - 1) kb_i = N_KB - 1;
+	set_text(kb_label, kb_layouts[kb_i].name);
+	sprite_set_keyboard(kb_layouts[kb_i].code);
+	settings_set("keyboard", kb_i ? kb_layouts[kb_i].code : ""); // (UK, the first, is the default: empty)
+}
+
+static void kb_build(lv_obj_t *parent) {
+	const char *v = settings_get("keyboard");
+	kb_i = 0;
+	for (int i = 0; v && i < N_KB; i++)
+		if (!strcmp(v, kb_layouts[i].code)) kb_i = i;
+	sprite_set_keyboard(kb_layouts[kb_i].code);
+	section(parent, STR_DISPLAY_HEAD_KEYBOARD);
+	lv_obj_t *r = lv_obj_create(parent);
+	lv_obj_remove_style_all(r);
+	lv_obj_set_size(r, LV_PCT(100), ROW_H);
+	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_right(r, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *l = lv_label_create(r);
+	lv_label_set_text(l, STR_DISPLAY_KEYBOARD);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+	lv_obj_t *st = button_row(r);
+	lv_obj_set_size(st, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_align(st, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(st, 8, 0);
+	lv_obj_set_width(button(st, LV_SYMBOL_MINUS, BUTTON_OTHER, kb_step, NULL), BUTTON_H + 8);
+	kb_label = lv_label_create(st);
+	lv_obj_set_width(kb_label, 128);
+	lv_obj_set_style_text_align(kb_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_color(kb_label, lv_color_hex(C_TEXT), 0);
+	lv_label_set_text(kb_label, kb_layouts[kb_i].name);
+	lv_obj_set_width(button(st, LV_SYMBOL_PLUS, BUTTON_OTHER, kb_step, (void *)1), BUTTON_H + 8);
+}
+
 static void idle_build(lv_obj_t *parent) {
 	const char *names[] = { STR_DISPLAY_SCREENSAVER, STR_DISPLAY_SLEEP };
 	for (int k = 0; k < 2; k++) {
@@ -5598,6 +5647,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_t *trow = button_row(pd);
 	button(trow, LV_SYMBOL_EDIT "  " STR_DISPLAY_CALIBRATE, BUTTON_MAIN, cal_start, NULL);
 	button(trow, LV_SYMBOL_REFRESH "  " STR_DISPLAY_CALIBRATE_RESET, BUTTON_OTHER, cal_reset, NULL);
+	kb_build(pd);
 
 	// Updates: what of-update's doing, and asking for a look, or for the updates, now
 	lv_obj_t *pu = settings_panel_new(TAB_UPDATES);

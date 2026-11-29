@@ -930,17 +930,30 @@ static void kb_destroy(struct wl_listener *l, void *data) {
 	free(k);
 }
 
+// The keyboard's layout (an xkb layout, as interface.txt's keyboard= gives it; UK unless set), for every keyboard, apps' and Sprite's own typing alike
+static char kb_layout[16] = "gb";
+static void keymap_apply(struct keyboard *k) {
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_rule_names names = { .layout = kb_layout };
+	struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (!km) km = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS); // (xkb's own, US, if that layout won't compile)
+	if (km) wlr_keyboard_set_keymap(k->wlr, km);
+	xkb_keymap_unref(km);
+	xkb_context_unref(ctx);
+}
+void sprite_set_keyboard(const char *layout) {
+	snprintf(kb_layout, sizeof kb_layout, "%s", layout && *layout ? layout : "gb");
+	struct keyboard *k;
+	wl_list_for_each(k, &S.keyboards, link) keymap_apply(k);
+}
+
 static void new_input(struct wl_listener *l, void *data) {
 	struct wlr_input_device *dev = data;
 	switch (dev->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD: {
 		struct keyboard *k = calloc(1, sizeof(*k));
 		k->wlr = wlr_keyboard_from_input_device(dev);
-		struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-		struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
-		wlr_keyboard_set_keymap(k->wlr, km);
-		xkb_keymap_unref(km);
-		xkb_context_unref(ctx);
+		keymap_apply(k);
 		wlr_keyboard_set_repeat_info(k->wlr, 25, 600);
 		k->key.notify = kb_key;
 		wl_signal_add(&k->wlr->events.key, &k->key);

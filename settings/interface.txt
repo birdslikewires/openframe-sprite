@@ -35,3 +35,6 @@ greys=
 # default), 1, 2, 5, 10, 15, 30 or 60. A tap turns it back on, at the screensaver if it was
 # showing (another tap ends that). Settings on the screen changes this too.
 sleep=0
+
+# The keyboard's layout, for a keyboard plugged into the OpenFrame: us, ie (Irish), de, fr, es, it, nl, pt, se, no, dk, fi, ch (Swiss) or be (Belgian); empty for UK. Settings on the screen changes this too.
+keyboard=
