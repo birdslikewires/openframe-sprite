@@ -365,15 +365,17 @@ void shell_set_visible(bool v) {
 
 // A tile's icon: a Lucide glyph named by the manifest's icon= (the names are in src/icons.txt,
 // made into icons_40.c by scripts/make-icons.sh), or else up to two letters from icon=, or
-// the name's first letter. buf gets the text; the font to draw it in is returned.
-extern const lv_font_t sprite_icons_40, sprite_ui_24;
+// the name's first letter. buf gets the text; the font to draw it in is returned. A brand's
+// mark (src/brand/) fills more of its tile, as on its makers' own icons: on a big tile (the
+// home screen's) it's drawn bigger, from sprite_brand_big.
+extern const lv_font_t sprite_icons_40, sprite_ui_24, sprite_brand_big;
 
-static const lv_font_t *icon_text(const struct sprite_app *a, char *buf, size_t len) {
+static const lv_font_t *icon_text(const struct sprite_app *a, char *buf, size_t len, bool big) {
 	for (size_t i = 0; i < sizeof icon_names / sizeof icon_names[0]; i++)
 		if (!strcasecmp(a->icon, icon_names[i].name)) {
 			uint32_t c = icon_names[i].cp; // all in the private use area: three bytes of UTF-8
 			snprintf(buf, len, "%c%c%c", 0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
-			return &sprite_icons_40;
+			return big && c < ICON_BRAND_END ? &sprite_brand_big : &sprite_icons_40;
 		}
 	const char *src = a->icon[0] ? a->icon : a->name;
 	snprintf(buf, len, "%.2s", src);
@@ -1460,7 +1462,7 @@ static lv_obj_t *make_badge(lv_obj_t *cell, const struct sprite_app *a) {
 	lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	char buf[8];
 	lv_obj_t *icon = lv_label_create(badge);
-	const lv_font_t *font = icon_text(a, buf, sizeof buf);
+	const lv_font_t *font = icon_text(a, buf, sizeof buf, true);
 	lv_label_set_text(icon, buf);
 	lv_obj_set_style_text_font(icon, font, 0);
 	lv_obj_set_style_text_color(icon, lv_color_white(), 0);
@@ -5841,7 +5843,7 @@ static lv_obj_t *shop_badge(lv_obj_t *parent, const struct shop_app *s, int size
 	lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	char buf[8];
 	lv_obj_t *l = lv_label_create(b);
-	lv_obj_set_style_text_font(l, icon_text(&a, buf, sizeof buf), 0);
+	lv_obj_set_style_text_font(l, icon_text(&a, buf, sizeof buf, size >= ICON_SIZE), 0);
 	lv_label_set_text(l, buf);
 	lv_obj_set_style_text_color(l, lv_color_white(), 0);
 	lv_obj_center(l);

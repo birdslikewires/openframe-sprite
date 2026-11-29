@@ -14,6 +14,8 @@ Shipped with it, under /opt/sprite, built from Debian Trixie's sources without M
 Built into sprite:
   LVGL 9.3 (MIT), https://lvgl.io
   Lucide 0.460 (ISC), https://lucide.dev: the tile icons, as glyphs in a font
+  The TRMNL glyph (TRMNL Holdings LLC, https://trmnl.com/brand): the TRMNL app's tile icon,
+    in the same font, used with TRMNL's permission. TRMNL is their trademark.
   Montserrat Medium (SIL Open Font License 1.1), Copyright 2011 The Montserrat Project
     Authors, https://github.com/JulietaUla/Montserrat: the screensaver clock's big text, as
     fonts made by scripts/make-fonts.sh

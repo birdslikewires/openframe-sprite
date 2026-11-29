@@ -2,7 +2,7 @@
 // icon-font: renders glyphs from a TrueType font into an LVGL font (lv_font_fmt_txt, 4 bits a
 // pixel, plain bitmaps), for sprite's tile icons. Used by make-icons.sh.
 //   icon-font <font.ttf> <size px> <lvgl symbol> <codepoint>... > icons.c
-// Codepoints are hex (e58a or 0xe58a). Only the glyphs asked for go in, so the font is small.
+// Codepoints are hex (e58a or 0xe58a). Only the glyphs asked for go in, so the font is small. A codepoint given as <cp>:<file.pgm> is that image instead of the font's glyph (an 8-bit greyscale PGM, white the glyph's ink: a brand's mark, src/brand/), centred in the size's square.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <stdio.h>
@@ -10,6 +10,25 @@
 #include <string.h>
 
 struct glyph { unsigned cp; int w, h, ofs_x, ofs_y, adv; unsigned char *px; };
+
+// A binary PGM (P5, 8 bits): its pixels, as the glyph's coverage
+static int read_pgm(const char *path, struct glyph *g, int size) {
+	FILE *f = fopen(path, "rb");
+	int w, h, max;
+	if (!f || fscanf(f, "P5 %d %d %d", &w, &h, &max) != 3 || max != 255 || fgetc(f) == EOF || w < 1 || h < 1 || w > size || h > size) {
+		if (f) fclose(f);
+		return -1;
+	}
+	g->px = malloc(w * h + 1);
+	if (fread(g->px, 1, w * h, f) != (size_t)(w * h)) { fclose(f); return -1; }
+	fclose(f);
+	g->w = w;
+	g->h = h;
+	g->ofs_x = (size - w) / 2;
+	g->ofs_y = (size - h) / 2;
+	g->adv = size * 16;
+	return 0;
+}
 
 static int by_cp(const void *a, const void *b) {
 	unsigned x = ((const struct glyph *)a)->cp, y = ((const struct glyph *)b)->cp;
@@ -28,7 +47,12 @@ int main(int argc, char **argv) {
 	}
 	struct glyph *g = calloc(n, sizeof *g);
 	for (int i = 0; i < n; i++) {
-		g[i].cp = strtoul(argv[4 + i], NULL, 16);
+		char *end;
+		g[i].cp = strtoul(argv[4 + i], &end, 16);
+		if (*end == ':') {
+			if (read_pgm(end + 1, &g[i], size)) { fprintf(stderr, "can't use %s as a %d px glyph\n", end + 1, size); return 1; }
+			continue;
+		}
 		FT_UInt idx = FT_Get_Char_Index(face, g[i].cp);
 		if (!idx || FT_Load_Glyph(face, idx, FT_LOAD_DEFAULT) || FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL)) {
 			fprintf(stderr, "no glyph for U+%04X\n", g[i].cp);
