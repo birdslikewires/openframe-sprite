@@ -32,6 +32,12 @@ brand_cp = {n: 0xe000 + i for i, n in enumerate(brands)}
 lucide_min = min(int(v['encodedCode'].lstrip('\\'), 16) for v in info.values())
 if brands and max(brand_cp.values()) >= lucide_min:
     sys.exit('too many brands for the codepoints below Lucide\'s')
+# each mark at both sizes, or the big font would be out of step with the small one (one brand's mark on another's tile)
+odd = [n for n in brands if not os.path.exists('src/brand/%s-big.pgm' % n)] + \
+      [f[:-8] for f in os.listdir('src/brand') if f.endswith('-big.pgm') and f[:-8] not in brand_cp]
+if odd:
+    sys.exit('a brand without both src/brand/<name>.pgm and <name>-big.pgm: %s' % ' '.join(odd))
+open(sys.argv[3] + '-big', 'w').write(' '.join('0x%x:src/brand/%s-big.pgm' % (brand_cp[n], n) for n in brands))
 clash = [n for n in brands if n in info]
 if clash:
     sys.exit('a brand named as a Lucide icon: %s' % ' '.join(clash))
@@ -94,7 +100,7 @@ with_licence() {
 "$work/icon-font" "$work/package/font/lucide.ttf" 40 sprite_icons_40 $(tr ',' ' ' < "$work/range") > "$work/f.c"
 with_licence "$work/f.c" > src/icons_40.c
 # brands' marks bigger, for the home screen's tiles (88 px), from <name>-big.pgm (src/brand/README.md), in a font as tall as they are
-brand_big=$(i=0; for f in $(ls src/brand/*-big.pgm 2>/dev/null | sort); do printf '0x%x:%s ' $((0xe000 + i)) "$f"; i=$((i + 1)); done)
+brand_big=$(cat "$work/range-big") # (the big marks at the same codepoints as the small, from the step above)
 if [ -n "$brand_big" ]; then
 	{ printf '/* Brands'"'"' marks, used with their makers'"'"' permission: see src/brand/README.md. */\n\n'; "$work/icon-font" "$work/package/font/lucide.ttf" $BRAND_BIG sprite_brand_big $brand_big; } > src/brand_big.c
 fi

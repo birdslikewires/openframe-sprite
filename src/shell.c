@@ -322,8 +322,12 @@ static void invalidated(lv_event_t *e) {
 static void update_dots(void);
 
 // Whatever was open over the shell goes: it's going out of sight (or under an app).
+static void tp_close(void);
+static bool tp_up(void);
+
 static void shell_tidy(void) {
 	ptr_pressed = false;
+	tp_close(); // (the test patterns, and their 1.5 MB picture, not left up behind an app or the screensaver)
 	lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
 	if (toast_timer) { lv_timer_delete(toast_timer); toast_timer = NULL; }
 	if (hold_timer) { lv_timer_delete(hold_timer); hold_timer = NULL; }
@@ -394,7 +398,7 @@ static bool clock_24 = true, clock_secs = false;
 // interface.txt's warmth= and greys= are how far from there, -50 to 50 (empty for none), as the sliders show them, the panel's own in their middle. Each has one in Display and another over the test patterns, kept in step, the screen changing as they're dragged.
 static int colour_base[2] = { 17, 23 }, colour_off[2]; // [warmth, greys]
 // What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as Sprite starts (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
-static char ab_screen[32], ab_touch[32], ab_boots[24];
+static char ab_screen[32], ab_touch[32], ab_boots[32]; // (the count up to 20 digits, with its commas)
 static void smbios_done(char *reply, void *data);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
 static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
@@ -908,10 +912,11 @@ static void build_bar(lv_obj_t *scr) {
 	v = settings_get("seconds");
 	clock_secs = v && !strcmp(v, "yes");
 	clock_layout();
-	v = settings_get("warmth");
-	colour_off[0] = v && *v ? atoi(v) : 0;
-	v = settings_get("greys");
-	colour_off[1] = v && *v ? atoi(v) : 0;
+	for (int i = 0; i < 2; i++) { // (within the sliders' -50 to 50, as interface.txt can be edited by hand)
+		v = settings_get(i ? "greys" : "warmth");
+		int o = v && *v ? atoi(v) : 0;
+		colour_off[i] = o < -50 ? -50 : o > 50 ? 50 : o;
+	}
 	colour_apply();
 	helper_request("smbios\n", smbios_done, NULL); // (the panel, for its colour; and About's)
 
@@ -2660,6 +2665,8 @@ static void tp_draw(void) {
 	lv_obj_set_style_opa(tp_cap, LV_OPA_COVER, 0);
 	lv_obj_fade_out(tp_cap, 400, 4000);
 }
+
+static bool tp_up(void) { return tp != NULL; }
 
 static void tp_close(void) {
 	if (!tp) return;
@@ -4887,7 +4894,7 @@ static void idle_tick(lv_timer_t *t) {
 		else if (idle < GLANCE_IDLE_MS && lv_tick_elaps(glance_asked) >= GLANCE_REPEAT_MS) glance();
 	}
 	np_pending_check();
-	if (cal || sprite_sleep_inhibited()) return;
+	if (cal || tp_up() || sprite_sleep_inhibited()) return; // (not over the test patterns, which are being looked at)
 	uint64_t idle = sprite_idle_ms();
 	// (not while the app chosen as the screensaver is the one on screen: it's showing already, and ending the screensaver would close it)
 	if (ss_min && !sleeping && !screensaver_active() && idle >= (uint64_t)ss_min * 60000 && !(saver_app() && saver_app() == sprite_foreground())) {
@@ -5012,9 +5019,11 @@ static int kb_i;
 static lv_obj_t *kb_label;
 
 static void kb_step(lv_event_t *e) {
+	int was = kb_i;
 	kb_i += lv_event_get_user_data(e) ? 1 : -1;
 	if (kb_i < 0) kb_i = 0;
 	if (kb_i > N_KB - 1) kb_i = N_KB - 1;
+	if (kb_i == was) return; // (at an end: nothing to change or save)
 	set_text(kb_label, kb_layouts[kb_i].name);
 	sprite_set_keyboard(kb_layouts[kb_i].code);
 	settings_set("keyboard", kb_i ? kb_layouts[kb_i].code : ""); // (UK, the first, is the default: empty)

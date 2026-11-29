@@ -183,7 +183,7 @@ uint64_t sprite_idle_ms(void);
 bool sprite_sleep_inhibited(void);
 void sprite_set_asleep(bool asleep);
 void sprite_set_keyboard(const char *layout); // main.c: every keyboard's layout, an xkb one ("gb", "us"...; NULL or "" for UK), now and as keyboards come
-void sprite_set_colour(int warmth, int greys); // main.c: the screen's white this many mireds warmer than the panel's own (0 to 100), and its greys warmer (to 50) or cooler (to -50) against it, at the next frame
+void sprite_set_colour(int warmth, int greys); // main.c: the screen's white this many mireds warmer than the panel's own (-50 to 150: a panel's base and the slider's 50 either side), and its greys warmer or cooler against it (-100 to 100), at the next frame
 void sprite_set_covered(bool covered); // the shell over everything, an app's too (the screensaver)
 void sprite_saver_start(struct sprite_app *app); // a screensaver app over everything, once it shows
 void sprite_saver_end(void);                  // and closed (a touch, or the screen going off)

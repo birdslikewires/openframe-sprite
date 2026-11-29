@@ -6,6 +6,7 @@
 #include <drm_fourcc.h>
 #include <linux/input-event-codes.h>
 #include <errno.h>
+#include <limits.h>
 #include <grp.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -193,6 +194,7 @@ void sprite_saver_end(void) {
 	struct sprite_app *a = S.saver;
 	if (!a) return;
 	S.saver = NULL;
+	a->reopening = false; // (asked for by a start of the screensaver while the last run was still going: it's not wanted now)
 	if (!S.saver_kept) sprite_close_app(a);
 	S.saver_kept = false;
 	apply_foreground();
@@ -459,7 +461,7 @@ static void view_mapped(struct sprite_view *v) {
 		v->app->view = v;
 		wlr_log(WLR_INFO, "%s window mapped", v->app->name);
 		if (v->app->reopen_behind) v->app->reopen_behind = false; // reopened behind (apps_restart)
-		else if (!v->app->saver && v->app != S.saver) S.fg = v->app; // a new main window comes to the front (a
+		else if (!v->app->saver && v->app != S.saver && !v->app->closing) S.fg = v->app; // a new main window comes to the front (a
 							   // screensaver's, or an app's started as the screensaver, shows only as one)
 		if (S.hold == v->app) {
 			S.hold = NULL;
@@ -941,19 +943,27 @@ static void kb_destroy(struct wl_listener *l, void *data) {
 	if (S.fg && S.fg->view && !S.covered) focus_view(S.fg->view);
 }
 
-// The keyboard's layout (an xkb layout, as interface.txt's keyboard= gives it; UK unless set), for every keyboard, apps' and Sprite's own typing alike
+// The keyboard's layout (an xkb layout, as interface.txt's keyboard= gives it; UK unless set), for every keyboard, apps' and Sprite's own typing alike: compiled once as it's set (slow on an Atom, and a USB keyboard is often two or three devices), and given to each
 static char kb_layout[16] = "gb";
-static void keymap_apply(struct keyboard *k) {
+static struct xkb_keymap *kb_keymap;
+static struct xkb_keymap *keymap(void) {
+	if (kb_keymap) return kb_keymap;
 	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	struct xkb_rule_names names = { .layout = kb_layout };
-	struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
-	if (!km) km = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS); // (xkb's own, US, if that layout won't compile)
-	if (km) wlr_keyboard_set_keymap(k->wlr, km);
-	xkb_keymap_unref(km);
+	kb_keymap = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (!kb_keymap) kb_keymap = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS); // (xkb's own, US, if that layout won't compile)
 	xkb_context_unref(ctx);
+	return kb_keymap;
+}
+static void keymap_apply(struct keyboard *k) {
+	if (keymap()) wlr_keyboard_set_keymap(k->wlr, kb_keymap); // (which takes its own reference)
 }
 void sprite_set_keyboard(const char *layout) {
-	snprintf(kb_layout, sizeof kb_layout, "%s", layout && *layout ? layout : "gb");
+	const char *l = layout && *layout ? layout : "gb";
+	if (kb_keymap && !strcmp(l, kb_layout)) return;
+	snprintf(kb_layout, sizeof kb_layout, "%s", l);
+	xkb_keymap_unref(kb_keymap);
+	kb_keymap = NULL;
 	struct keyboard *k;
 	wl_list_for_each(k, &S.keyboards, link) keymap_apply(k);
 }
@@ -1178,7 +1188,7 @@ static void splash_done(char *reply, void *ctx) {
 /* ---- colour: the white point, warmer than the panel's own ---- */
 
 // The OpenFrame's panel shows white cold (bluish), and its greys colder still (its blue is relatively stronger in the middle of its range than at the top). The correction is a gamma table in the display hardware, applied as the pipe sends each pixel to the panel, so it costs drawing nothing. Warmth: each channel scaled by a blackbody's colour at a temperature that many mireds below 6500 K (a mired, a million over the temperature, is about an even step to the eye), as Night Shift and gammastep work; 0 is the panel as it is, -50 cooler, about 9,600 K, and 150 about 3,300 K (a panel's own, shell.c's, with its slider's 50 either side). Greys: blue's curve bent by a power, black and white left where they are, from 0.25 (-100, cooler greys) through 1 (0) to 4 (100, warmer), even steps of the power's logarithm.
-static int warmth_want, warmth_set, greys_want, greys_set; // what's asked for, and what the hardware has (0 as it starts)
+static int warmth_want, greys_want, warmth_set = INT_MIN, greys_set = INT_MIN; // what's asked for, and what the hardware has (unknown as it starts: a restart may find a table loaded, so the first frame always writes one, or none)
 
 // A blackbody's colour at t kelvin, each channel 0 to 255 (Tanner Helland's fit, good to a few per cent from 1,000 K to 40,000 K)
 static void blackbody(double t, double rgb[3]) {
@@ -1230,7 +1240,12 @@ static void output_frame(struct wl_listener *l, void *data) {
 		if (!wlr_scene_output_build_state(so, &st, NULL)) wlr_log(WLR_ERROR, "colour: no frame to put the table with");
 		else if (!warmth_state(o->wlr, &st)) { warmth_set = warmth_want, greys_set = greys_want; wlr_output_commit_state(o->wlr, &st); } // (no gamma table here: nothing to do)
 		else if (wlr_output_commit_state(o->wlr, &st)) warmth_set = warmth_want, greys_set = greys_want;
-		else wlr_log(WLR_ERROR, "colour: the output refused the table");
+		else {
+			// refused: given up on (as if set), and the frame shown without it, rather than the same refusal every frame and nothing shown
+			wlr_log(WLR_ERROR, "colour: the output refused the table; going on without it");
+			warmth_set = warmth_want, greys_set = greys_want;
+			wlr_scene_output_commit(so, NULL);
+		}
 		wlr_output_state_finish(&st);
 	} else
 		wlr_scene_output_commit(so, NULL);

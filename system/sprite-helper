@@ -468,6 +468,9 @@ case "$CMD" in
 			*) answer "error: unknown setting" ;;
 		esac
 		[[ "$VAL" =~ $RE ]] || answer "error: bad value for $KEY"
+		# One set at a time: each copies the file, changes its line and writes it back, so two at once (Display's Reset, both sliders; a stepper tapped quickly) left the later one's copy without the other's change. The lock goes as this exits.
+		exec 8>/run/sprite-helper-settings.lock
+		flock 8
 		NEW=$(mktemp) || answer "error: no temporary file"
 		trap 'rm -f "$NEW"' EXIT
 		if [ -f "$SETTINGS" ]; then
@@ -790,7 +793,7 @@ case "$CMD" in
 		T=/sys/firmware/dmi/tables/DMI
 		[ -r "$T" ] || answer "error: no SMBIOS table"
 		# (each string ends in a NUL; the first follows the structure's own bytes, so they're found, not taken from the line's start)
-		tr '\0' '\n' < "$T" | grep -aoE '(BootCount|Panel|Touch): [ -~]*' |
+		tr '\0' '\n' < "$T" | grep -aoE '(^|[^ -~])(BootCount|Panel|Touch): [ -~]*' | sed -E 's/^[^A-Z]+//' |
 			sed -E 's/^BootCount: 0*([0-9])/boots=\1/; s/^Panel: */panel=/; s/^Touch: */touch=/; s/ +$//'
 		answer ok
 		;;

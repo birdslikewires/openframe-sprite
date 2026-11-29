@@ -508,7 +508,7 @@ static void session_keep(void) {
 	FILE *f = fopen(p, "w");
 	if (!f) return;
 	struct timespec now;
-	clock_gettime(CLOCK_REALTIME, &now);
+	clock_gettime(CLOCK_BOOTTIME, &now); // (since the OpenFrame started: the wall clock moves when NTP sets it)
 	fprintf(f, "%s\n%s\n%s\n%s\n%s\n%.3f %d %d %.3f %lld\n", np.title, np.artist, np.album, np.playlist, np.item,
 		np.duration, np.live, np.playing, elapsed_now(), (long long)now.tv_sec);
 	fclose(f);
@@ -533,7 +533,7 @@ static void session_forget(void) {
 
 // Picks up a session that was going as Sprite started (from what's kept, if anything is): playing, as a heartbeat only comes while it is
 static void session_resume(void) {
-	char p[256], line[6][256];
+	char p[256], line[6][sizeof np.title + 2]; // (a full field, its newline and NUL: one shorter and it splits, shifting every line after it)
 	int got = 0;
 	FILE *f = keep_path(p, sizeof p, "session") ? fopen(p, "r") : NULL;
 	if (f) {
@@ -543,18 +543,20 @@ static void session_resume(void) {
 	double dur = 0, el = 0;
 	int live = 0, was_playing = 0;
 	long long then = 0;
-	if (got == 6 && sscanf(line[5], "%lf %d %d %lf %lld", &dur, &live, &was_playing, &el, &then) == 5) {
+	struct timespec now;
+	clock_gettime(CLOCK_BOOTTIME, &now);
+	// what was kept, if it's from this session: written at the last heartbeat (every few seconds while playing), so a minute old at most for a restart part way through, and older if it's from one that ended while Sprite was down
+	bool kept = got == 6 && sscanf(line[5], "%lf %d %d %lf %lld", &dur, &live, &was_playing, &el, &then) == 5 &&
+		now.tv_sec >= then && now.tv_sec - then < 60;
+	if (kept) {
 		set_str(np.title, sizeof np.title, (const uint8_t *)line[0], strlen(line[0]));
 		set_str(np.artist, sizeof np.artist, (const uint8_t *)line[1], strlen(line[1]));
 		set_str(np.album, sizeof np.album, (const uint8_t *)line[2], strlen(line[2]));
 		set_str(np.playlist, sizeof np.playlist, (const uint8_t *)line[3], strlen(line[3]));
 		set_str(np.item, sizeof np.item, (const uint8_t *)line[4], strlen(line[4]));
 		np.live = live;
-		// on from where it was, by the time since, if it was playing (a day at most: the clock may have been set meanwhile)
-		struct timespec now;
-		clock_gettime(CLOCK_REALTIME, &now);
-		double since = (double)(now.tv_sec - then);
-		if (was_playing && since > 0 && since < 86400) el += since;
+		// on from where it was, by the time since, if it was playing
+		if (was_playing) el += (double)(now.tv_sec - then);
 		progress_at(el, dur > 0 && dur < 86400 ? dur : 0);
 		FILE *a = keep_path(p, sizeof p, "art") ? fopen(p, "rb") : NULL;
 		uint8_t *buf = a ? malloc(NP_ITEM_MAX) : NULL;
@@ -565,7 +567,7 @@ static void session_resume(void) {
 		}
 		if (a) fclose(a);
 	}
-	if (np_log) fprintf(stderr, "sprite: now playing: a heartbeat with no session: picked up%s\n", got == 6 ? " from what was kept" : ", with nothing kept");
+	if (np_log) fprintf(stderr, "sprite: now playing: a heartbeat with no session: picked up%s\n", kept ? " from what was kept" : ", with nothing kept (or none from this session)");
 	np.active = true;
 	set_playing(true);
 	np_refresh();
@@ -578,6 +580,7 @@ static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 	if (type == code4("ssnc") && code == code4("phbt")) {
 		np.heartbeat = true;
 		if (!np.active) session_resume(); // (Sprite started part way through)
+		else session_keep(); // (kept as of now: a restart part way through a long track picks it up from here)
 		return;
 	}
 	if (np_log) fprintf(stderr, "sprite: now playing: %.4s %.4s, %zu bytes\n", (const char *)&(uint32_t){ __builtin_bswap32(type) }, (const char *)&(uint32_t){ __builtin_bswap32(code) }, n);
