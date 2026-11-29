@@ -388,20 +388,21 @@ static const lv_font_t *icon_text(const struct sprite_app *a, char *buf, size_t 
 // in the bar moves as the time changes. It's updated just after each second begins, and only
 // redrawn when what it shows changes.
 static bool clock_24 = true, clock_secs = false;
-// The screen's colour (main.c's gamma table): white warmer than the panel's own by so many mireds, and the greys warmer or cooler against it. Each panel starts from its own, set by eye against a good screen from where a unit's usually seen (a TN panel's colour changes with the angle): a Sharp's, which every OpenFrame 1 and most OpenFrame 2s have, 17 and 23; a Samsung's (the Cisco and Swisscom OpenFrame 2s) none yet. The panel is the firmware's SMBIOS Panel string (smbios_done), Sharp until it says otherwise, as stock firmware doesn't.
+// The screen's colour (main.c's gamma table): white warmer than the panel's own by so many mireds, and the greys warmer or cooler against it. Each panel starts from its own, set by eye against a good screen from where a unit's usually seen (a TN panel's colour changes with the angle): a Sharp's, which every OpenFrame 1 and most OpenFrame 2s have, 17 and 23; a Samsung's (the Cisco and Swisscom OpenFrame 2s), 15 and 6, its greys far less blue to start with (and its reds less vivid, which a table can't help). The panel is the firmware's SMBIOS Panel string (smbios_done), Sharp until it says otherwise, as stock firmware doesn't.
 // interface.txt's warmth= and greys= are how far from there, -50 to 50 (empty for none), as the sliders show them, the panel's own in their middle. Each has one in Display and another over the test patterns, kept in step, the screen changing as they're dragged.
 static int colour_base[2] = { 17, 23 }, colour_off[2]; // [warmth, greys]
 // What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as Sprite starts (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
 static char ab_screen[32], ab_touch[32], ab_boots[24];
 static void smbios_done(char *reply, void *data);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
+static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
 
 static void colour_apply(void) { sprite_set_colour(colour_base[0] + colour_off[0], colour_base[1] + colour_off[1]); }
 
 static void colour_panel(const char *maker) {
 	bool samsung = !strcmp(maker, "Samsung");
-	colour_base[0] = samsung ? 0 : 17;
-	colour_base[1] = samsung ? 0 : 23;
+	colour_base[0] = samsung ? 15 : 17;
+	colour_base[1] = samsung ? 6 : 23;
 	colour_apply();
 }
 
@@ -409,7 +410,20 @@ static void colour_set(int which, int v, lv_obj_t *except) {
 	colour_off[which] = v;
 	for (int i = 0; i < 2; i++)
 		if (colour_sl[i][which] && colour_sl[i][which] != except) lv_slider_set_value(colour_sl[i][which], v, LV_ANIM_OFF);
+	if (colour_reset_btn) {
+		if (colour_off[0] || colour_off[1]) lv_obj_remove_state(colour_reset_btn, LV_STATE_DISABLED);
+		else lv_obj_add_state(colour_reset_btn, LV_STATE_DISABLED);
+	}
 	colour_apply();
+}
+
+// Both back to the middle, the panel's own, and the settings emptied
+static void colour_reset(lv_event_t *e) {
+	for (int which = 0; which < 2; which++) {
+		if (!colour_off[which]) continue;
+		colour_set(which, 0, NULL);
+		settings_set(which ? "greys" : "warmth", "");
+	}
 }
 
 static void colour_changed(lv_event_t *e) {
@@ -5563,7 +5577,10 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_margin_top(wh, -HINT_GAP, 0);
 	lv_obj_set_style_text_font(wh, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(wh, lv_color_hex(C_DIM), 0);
-	button(button_row(pd), LV_SYMBOL_IMAGE "  " STR_DISPLAY_TEST, BUTTON_OTHER, tp_open, NULL);
+	lv_obj_t *cr = button_row(pd);
+	button(cr, LV_SYMBOL_IMAGE "  " STR_DISPLAY_TEST, BUTTON_OTHER, tp_open, NULL);
+	colour_reset_btn = button(cr, LV_SYMBOL_REFRESH "  " STR_DISPLAY_COLOUR_RESET, BUTTON_OTHER, colour_reset, NULL);
+	if (!colour_off[0] && !colour_off[1]) lv_obj_add_state(colour_reset_btn, LV_STATE_DISABLED);
 	idle_build(pd);
 	saver_build(pd);
 	// The clock's format (and, later, the time zone): after brightness, before touch (Time had

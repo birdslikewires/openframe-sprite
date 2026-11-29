@@ -261,6 +261,7 @@ display.greys = Grey balance
 display.warmth.note = Warmth sets the colour of white and grey balance the greys against it, the middle of each being the OpenFrame's own. The test patterns have both, to set from where you usually see the screen.
 # Button: full-screen test patterns, a tap for each, to judge the screen by
 display.test = Test patterns
+display.colour_reset = Reset
 # Each pattern's caption (it fades after a few seconds)
 test.steps = Every step should look different from its neighbours, the darkest and lightest included. Tap for the next.
 test.ramps = Each should be smooth from end to end, with no bands, and the grey with no tint. Tap for the next.
