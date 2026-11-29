@@ -334,6 +334,11 @@ static void set_view_active(struct sprite_view *v, bool active) {
 static void focus_view(struct sprite_view *v) {
 	struct wlr_surface *surface = v ? view_surface(v) : NULL;
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(S.seat);
+	if (!kb && !wl_list_empty(&S.keyboards)) { // (the seat's went, unplugged: another that's still here, as there's always one, the Video Bus's brightness keys)
+		struct keyboard *k = wl_container_of(S.keyboards.next, k, link);
+		wlr_seat_set_keyboard(S.seat, k->wlr);
+		kb = k->wlr;
+	}
 	if (!surface) {
 		wlr_seat_keyboard_notify_clear_focus(S.seat);
 		wlr_seat_pointer_notify_clear_focus(S.seat);
@@ -923,11 +928,17 @@ static void kb_modifiers(struct wl_listener *l, void *data) {
 }
 static void kb_destroy(struct wl_listener *l, void *data) {
 	struct keyboard *k = wl_container_of(l, k, destroy);
+	if (wlr_seat_get_keyboard(S.seat) == k->wlr) wlr_seat_set_keyboard(S.seat, NULL); // (not the one going, whichever of its destroy listeners runs first)
 	wl_list_remove(&k->key.link);
 	wl_list_remove(&k->modifiers.link);
 	wl_list_remove(&k->destroy.link);
 	wl_list_remove(&k->link);
 	free(k);
+	// The app showing keeps a keyboard's focus, from one still plugged in (wlroots leaves the seat with none when its keyboard goes, and an app opened after that had no focus: a terminal's hollow cursor)
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&S.keyboards)) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	wlr_seat_set_capabilities(S.seat, caps);
+	if (S.fg && S.fg->view && !S.covered) focus_view(S.fg->view);
 }
 
 // The keyboard's layout (an xkb layout, as interface.txt's keyboard= gives it; UK unless set), for every keyboard, apps' and Sprite's own typing alike
@@ -976,6 +987,8 @@ static void new_input(struct wl_listener *l, void *data) {
 	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
 	if (!wl_list_empty(&S.keyboards)) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	wlr_seat_set_capabilities(S.seat, caps);
+	// A keyboard plugged in while an app shows: it has the keyboard's focus now (it had none, with no keyboard when it opened, and a terminal says so with a hollow cursor). After the capability, so the app has a keyboard to be told on.
+	if (dev->type == WLR_INPUT_DEVICE_KEYBOARD && S.fg && S.fg->view && !S.covered) focus_view(S.fg->view);
 }
 
 /* ---- output ---- */
