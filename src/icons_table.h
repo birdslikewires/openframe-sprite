@@ -26,6 +26,7 @@ static const struct { const char *name; uint32_t cp; } icon_names[] = {
 	{ "satellite-dish", 0xe44d },
 	{ "signal", 0xe25f },
 	{ "music", 0xe126 },
+	{ "list-music", 0xe2e0 },
 	{ "headphones", 0xe0f4 },
 	{ "podcast", 0xe1fa },
 	{ "mic", 0xe11c },
