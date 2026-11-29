@@ -5567,7 +5567,16 @@ static void build_settings(lv_obj_t *scr) {
 	bl_off_row = switch_row(pd, STR_DISPLAY_DARK_OFF, true, bl_off_changed);
 	lv_obj_set_style_pad_right(bl_off_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0); // its switch under Auto's (that row's inset for the knob)
 	lv_obj_add_flag(bl_off_row, LV_OBJ_FLAG_HIDDEN);
-	// Colour: the white point (the panel's is cold) and the greys against it
+	idle_build(pd);
+	saver_build(pd);
+	// The clock's format (and, later, the time zone), after the screensaver, before colour and touch (Time had
+	// a tab of its own, until Audio needed it)
+	section(pd, STR_DISPLAY_HEAD_CLOCK);
+	// their switches under Auto's, as the screen-off one is
+	lv_obj_set_style_pad_right(switch_row(pd, STR_DISPLAY_CLOCK24, clock_24, clock24_changed), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	lv_obj_set_style_pad_right(switch_row(pd, STR_DISPLAY_SECONDS, clock_secs, seconds_changed), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+
+	// Colour: the white point (the panel's is cold) and the greys against it. With touch, at the foot: set once, each with a Reset, after what's used day to day
 	section(pd, STR_DISPLAY_HEAD_COLOUR);
 	colour_row(pd, 0, 0);
 	colour_row(pd, 0, 1);
@@ -5581,14 +5590,6 @@ static void build_settings(lv_obj_t *scr) {
 	button(cr, LV_SYMBOL_IMAGE "  " STR_DISPLAY_TEST, BUTTON_OTHER, tp_open, NULL);
 	colour_reset_btn = button(cr, LV_SYMBOL_REFRESH "  " STR_DISPLAY_COLOUR_RESET, BUTTON_OTHER, colour_reset, NULL);
 	if (!colour_off[0] && !colour_off[1]) lv_obj_add_state(colour_reset_btn, LV_STATE_DISABLED);
-	idle_build(pd);
-	saver_build(pd);
-	// The clock's format (and, later, the time zone): after brightness, before touch (Time had
-	// a tab of its own, until Audio needed it)
-	section(pd, STR_DISPLAY_HEAD_CLOCK);
-	// their switches under Auto's, as the screen-off one is
-	lv_obj_set_style_pad_right(switch_row(pd, STR_DISPLAY_CLOCK24, clock_24, clock24_changed), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
-	lv_obj_set_style_pad_right(switch_row(pd, STR_DISPLAY_SECONDS, clock_secs, seconds_changed), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
 
 	section(pd, STR_DISPLAY_HEAD_TOUCH);
 	lv_obj_t *trow = button_row(pd);
