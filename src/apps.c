@@ -13,6 +13,7 @@
 //   handle=faint         (home handle: normal, faint or hidden while the app shows)
 //   bar=yes              (the status bar stays above it, its window below; default full screen)
 //   kind=screensaver     (a screensaver: no tile; chosen in Settings, Display, and shown over everything after a while untouched, until a touch)
+//   screensaver=yes      (an app that can be the screensaver too: its tile, and a choice in Settings, Display, run the same way as one when it's chosen)
 //   kind=service         (a service: no tile; it runs in the background, started by the helper at boot, and is switched on and off in Settings, Services)
 //   web=9000             (a service's own web page, on this port: Services shows its address, and a QR code to it)
 //   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, and lowports for a service; read by the helper)
@@ -106,6 +107,7 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 		else if (!strcmp(k, "display")) a->x11 = !strcmp(v, "x11");
 		else if (!strcmp(k, "bar")) a->bar = !strcmp(v, "yes");
 		else if (!strcmp(k, "kind")) { a->saver = !strcmp(v, "screensaver"); a->service = !strcmp(v, "service"); }
+		else if (!strcmp(k, "screensaver")) a->saver_too = !strcmp(v, "yes");
 		else if (!strcmp(k, "web")) a->web = atoi(v) > 0 && atoi(v) < 65536 ? atoi(v) : 0;
 		else if (!strcmp(k, "handle"))
 			a->handle = !strcmp(v, "hidden") ? 0.0f : !strcmp(v, "faint") ? SPRITE_HANDLE_FAINT : SPRITE_HANDLE_NORMAL;
@@ -218,7 +220,7 @@ void apps_rescan(void) {
 			// what the manifest says, leaving what's running as it is
 			bool differs = a->gone || strcmp(a->name, m.name) || strcmp(a->exec, m.exec) || strcmp(a->icon, m.icon) ||
 				a->color != m.color || a->builtin != m.builtin || a->x11 != m.x11 || a->bar != m.bar ||
-				a->saver != m.saver || a->service != m.service || a->web != m.web || a->handle != m.handle;
+				a->saver != m.saver || a->saver_too != m.saver_too || a->service != m.service || a->web != m.web || a->handle != m.handle;
 			if (!differs) continue;
 			if (a->gone) wlr_log(WLR_INFO, "app %s (%s) is back", m.id, m.name);
 			memcpy(a->name, m.name, sizeof a->name);
@@ -229,6 +231,7 @@ void apps_rescan(void) {
 			a->x11 = m.x11;
 			a->bar = m.bar;
 			a->saver = m.saver;
+			a->saver_too = m.saver_too;
 			a->service = m.service;
 			a->web = m.web;
 			a->handle = m.handle;

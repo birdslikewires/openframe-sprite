@@ -451,8 +451,8 @@ static void view_mapped(struct sprite_view *v) {
 		v->app->view = v;
 		wlr_log(WLR_INFO, "%s window mapped", v->app->name);
 		if (v->app->reopen_behind) v->app->reopen_behind = false; // reopened behind (apps_restart)
-		else if (!v->app->saver) S.fg = v->app; // a new main window comes to the front (a
-							   // screensaver's shows only as one)
+		else if (!v->app->saver && v->app != S.saver) S.fg = v->app; // a new main window comes to the front (a
+							   // screensaver's, or an app's started as the screensaver, shows only as one)
 		if (S.hold == v->app) {
 			S.hold = NULL;
 			wl_event_source_timer_update(S.hold_timer, 0);

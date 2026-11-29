@@ -4807,7 +4807,7 @@ static lv_obj_t *saver_head, *saver_list;
 static struct sprite_app *saver_app(void) {
 	for (int i = 0; saver_id[0] && i < apps_count(); i++) {
 		struct sprite_app *a = apps_get(i);
-		if (a->saver && !a->gone && !strcmp(a->id, saver_id)) return a;
+		if ((a->saver || a->saver_too) && !a->gone && !strcmp(a->id, saver_id)) return a;
 	}
 	return NULL;
 }
@@ -4887,7 +4887,8 @@ static void idle_tick(lv_timer_t *t) {
 	np_pending_check();
 	if (cal || sprite_sleep_inhibited()) return;
 	uint64_t idle = sprite_idle_ms();
-	if (ss_min && !sleeping && !screensaver_active() && idle >= (uint64_t)ss_min * 60000) {
+	// (not while the app chosen as the screensaver is the one on screen: it's showing already, and ending the screensaver would close it)
+	if (ss_min && !sleeping && !screensaver_active() && idle >= (uint64_t)ss_min * 60000 && !(saver_app() && saver_app() == sprite_foreground())) {
 		bar_vol_hide();
 		pull_dismiss();
 		screensaver_start(); // the flip clock, and over it Now Playing while something plays, or else the app chosen, once it shows
@@ -5086,12 +5087,12 @@ static void saver_show(void) {
 	lv_obj_clean(saver_list);
 	struct sprite_app *chosen = saver_app();
 	int n = 0;
-	for (int i = 0; i < apps_count(); i++) n += apps_get(i)->saver && !apps_get(i)->gone;
+	for (int i = 0; i < apps_count(); i++) n += (apps_get(i)->saver || apps_get(i)->saver_too) && !apps_get(i)->gone;
 	show_if(saver_list, n);
 	if (!n) return;
 	saver_row(NULL, !chosen);
 	for (int i = 0; i < apps_count(); i++)
-		if (apps_get(i)->saver && !apps_get(i)->gone) saver_row(apps_get(i), apps_get(i) == chosen);
+		if ((apps_get(i)->saver || apps_get(i)->saver_too) && !apps_get(i)->gone) saver_row(apps_get(i), apps_get(i) == chosen);
 }
 
 static void saver_build(lv_obj_t *parent) {

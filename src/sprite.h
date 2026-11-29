@@ -70,6 +70,7 @@ struct sprite_app {
 	float handle;       // home handle opacity while this app shows (manifest: handle=normal|faint|hidden)
 	bool bar;           // the status bar stays above its window (manifest: bar=yes); else full screen
 	bool saver;         // a screensaver (manifest: kind=screensaver): no tile, chosen in Display
+	bool saver_too;     // an app that can be the screensaver as well (manifest: screensaver=yes): a tile, and a choice in Display
 	bool service;       // a service (manifest: kind=service): no tile, runs in the background, started by the helper (not sprite), switched on and off in Settings, Services
 	int web;            // a service's own web page, on this port (manifest: web=9000), shown in Services as an address and a QR code; 0 if none
 	pid_t pid;          // launched process, 0 when not running
