@@ -84,6 +84,7 @@ static const struct { const char *name; uint32_t cp; } icon_names[] = {
 	{ "bot", 0xe1bb },
 	{ "keyboard", 0xe284 },
 	{ "layout-grid", 0xe105 },
+	{ "layout-dashboard", 0xe1c1 },
 	{ "activity", 0xe038 },
 	{ "chart-line", 0xe2a5 },
 	{ "chart-column", 0xe2a3 },

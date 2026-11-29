@@ -24,7 +24,7 @@ mail message-square phone users user contact
 
 # tools and computers
 terminal code settings wrench hammer cpu server database hard-drive download upload printer
-scan qr-code bot keyboard layout-grid
+scan qr-code bot keyboard layout-grid layout-dashboard
 
 # measuring and energy
 activity chart-line chart-column gauge trending-up zap plug battery-full lightbulb
