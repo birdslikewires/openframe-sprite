@@ -127,6 +127,7 @@ static struct {
 	bool asleep;
 	bool covered; // the shell full screen over everything, an app's too (the screensaver)
 	struct sprite_app *saver; // a screensaver app: over everything once its window maps
+	bool saver_kept;          // it was running already (an app left behind the home screen, that's a screensaver too): it carries on as it was when the screensaver ends
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_listener new_inhibitor;
 	struct wl_event_source *release_timer; // see SPRITE_DEBOUNCE_MS
@@ -182,7 +183,8 @@ static void splash_raise(void);
 void sprite_saver_start(struct sprite_app *app) {
 	if (S.saver || !app) return;
 	S.saver = app;
-	wlr_log(WLR_INFO, "screensaver %s", app->name);
+	S.saver_kept = app->pid != 0 && !app->closing;
+	wlr_log(WLR_INFO, "screensaver %s%s", app->name, S.saver_kept ? " (running already)" : "");
 	if (app->pid == 0) apps_launch(app);
 	else if (app->closing) app->reopening = true; // still going from the last time: again once it's gone
 	apply_foreground();
@@ -191,7 +193,8 @@ void sprite_saver_end(void) {
 	struct sprite_app *a = S.saver;
 	if (!a) return;
 	S.saver = NULL;
-	sprite_close_app(a);
+	if (!S.saver_kept) sprite_close_app(a);
+	S.saver_kept = false;
 	apply_foreground();
 }
 void sprite_set_covered(bool covered) {
