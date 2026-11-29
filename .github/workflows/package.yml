@@ -12,6 +12,7 @@ on:
     paths:
       - 'src/**'
       - 'apps/settings.app'
+      - 'apps/shop.app'
       - 'build/**'
       - 'package/**'
       - 'system/**'
