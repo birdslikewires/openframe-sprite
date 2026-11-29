@@ -1,4 +1,4 @@
 name=Shop
 builtin=shop
 icon=gift
-color=2a8c82
+color=2f6db5
