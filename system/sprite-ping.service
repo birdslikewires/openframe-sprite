@@ -1,11 +1,13 @@
 # sprite-ping: tells openbeak.net that this OpenFrame is running (see the script for what's
 # sent). sprite-ping.timer starts it after boot and hourly. It runs as a throwaway user that
 # can only read the system and reach the network; its one file, saying it has pinged since
-# the unit started, is in /run (memory), kept until the next start.
+# the unit started, is in /run (memory), kept until the next start. It brings up
+# sprite-ping-stop.service too, which pings as the unit goes down: so that one runs only
+# where this does, and turning the timer off turns both off (from the next start).
 [Unit]
 Description=Tell openbeak.net this OpenFrame is running
 Documentation=https://github.com/birdslikewires/openframe-sprite
-Wants=network-online.target
+Wants=network-online.target sprite-ping-stop.service
 After=network-online.target time-sync.target
 
 [Service]

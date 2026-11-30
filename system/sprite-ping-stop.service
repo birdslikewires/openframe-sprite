@@ -1,0 +1,39 @@
+# sprite-ping, as the unit goes down: tells openbeak.net it's restarting or switching off (see
+# the script), so the console knows whether to expect it back. Starting it does nothing; it's
+# stopping it, as the unit goes down, that pings. Ordered after the network, so it stops (and
+# pings) before the network does. Sandboxed as sprite-ping.service is.
+# sprite-ping.service brings it up with the first ping, not a target: a target waits for what
+# it wants, so the start would wait on the network being online (two minutes, with Wi-Fi set
+# up but out of reach). So there's nothing to enable, and it runs only where the pings do.
+[Unit]
+Description=Tell openbeak.net this OpenFrame is restarting or switching off
+Documentation=https://github.com/birdslikewires/openframe-sprite
+# systemd's bus too, as the script asks it which way the unit is going down
+After=network-online.target network.target dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/opt/sprite/libexec/sprite-ping stop
+TimeoutStopSec=15s
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+InaccessiblePaths=-/boot
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryMax=48M
+StandardOutput=null
+SyslogLevel=warning
+LogLevelMax=warning

@@ -669,7 +669,7 @@ erase.failed = OpenFrame was not erased
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = Once an hour, OpenFrame devices send a check-in message to openbeak.net. This "heartbeat" includes some of the OpenFrame's information; its model, firmware chip health, whether a kernel update has ever failed, and how full are the memory and storage. Nothing else is sent. This helps us see how many OpenFrames are still running, and whether updates have reached them.
+info.ping = Once an hour, and when they restart or switch off, OpenFrame devices send a check-in message to openbeak.net. This "heartbeat" includes some of the OpenFrame's information; its model, firmware chip health, whether a kernel update has ever failed, and how full are the memory and storage. Nothing else is sent. This helps us see how many OpenFrames are still running, and whether updates have reached them.
 
 ## Power
 # Drawn down from the status bar, which has Screen off, Restart and Switch off

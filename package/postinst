@@ -9,7 +9,8 @@
 #  sprite gets its user, and sandboxed apps their group (sysusers.d) and socket directory
 #  (tmpfiles.d). "of", the person's account, joins the group, to try apps by hand.
 #  sprite-ping's timers (telling openbeak.net hourly that the unit is running) are enabled
-#  once per system too, so disabling them sticks.
+#  once per system too, so disabling them sticks. The ping as the unit goes down
+#  (sprite-ping-stop) comes up with them, so it's started here too where they're on.
 
 set -e
 
@@ -52,6 +53,9 @@ case "$1" in
 			in_chroot || systemctl start sprite-ping.timer 2>/dev/null || true
 			mkdir -p "${PINGMARKER%/*}"
 			touch "$PINGMARKER"
+		fi
+		if ! in_chroot && systemctl is-enabled --quiet sprite-ping.timer 2>/dev/null; then
+			systemctl start sprite-ping-stop.service 2>/dev/null || true # (not waiting for the first ping)
 		fi
 
 		# /boot is read-only (bootrw makes it writable while this writes; in a chroot it's
