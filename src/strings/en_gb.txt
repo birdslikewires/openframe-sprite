@@ -578,8 +578,11 @@ upd.sprite_restarts.nover = It restarts in a moment, and carries on where it was
 
 ## About
 
-# Heading
-about.head = ABOUT
+# Headings over the details, a card under each: the unit itself, what it runs, its connections, and how long and how often it's run
+about.head.hardware = HARDWARE
+about.head.software = SOFTWARE
+about.head.network = NETWORK
+about.head.running = RUNNING
 # The details: a row each, its name on the left and what it is on the right
 about.row.model = Model
 about.row.screen = Screen

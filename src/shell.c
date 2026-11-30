@@ -149,6 +149,8 @@ static lv_obj_t *bl_slider, *bl_auto;
 enum { AB_MODEL, AB_SCREEN, AB_TOUCH, AB_FIRMWARE, AB_CPU, AB_MEMORY, AB_STORAGE, AB_ETH, AB_WIFI, AB_UP,
        AB_BOOTS, AB_SPRITE, AB_SYSTEM, AB_KERNEL, AB_CRYSTALHD, AB_TEST, N_ABOUT };
 static lv_obj_t *about_row[N_ABOUT], *about_val[N_ABOUT];
+#define N_ABOUT_GROUPS 4
+static lv_obj_t *about_head[N_ABOUT_GROUPS], *about_card[N_ABOUT_GROUPS];
 static void about_show(void);
 static lv_obj_t *bl_hint, *bl_off_row; // automatic brightness: what the range means; off in the dark
 static lv_obj_t *bl_now;                // the level now, by the heading
@@ -5182,9 +5184,18 @@ static void saver_build(lv_obj_t *parent) {
 	lv_obj_set_style_text_color(np_hint, lv_color_hex(C_DIM), 0);
 }
 
-/* ---- About's details: a card with a row each, an icon, its name, and what it is ---- */
+/* ---- About's details: in groups, each a heading and a card with a row each, an icon, its name, and what it is ---- */
 
 #define ABOUT_ROW_H 40
+
+// The groups, in order, and their rows, in order (ending -1): the unit itself, what it runs
+// (from the top down), its connections, and how long and how often it's run.
+static const struct { const char *head; int rows[8]; } about_groups[N_ABOUT_GROUPS] = {
+	{ STR_ABOUT_HEAD_HARDWARE, { AB_MODEL, AB_SCREEN, AB_TOUCH, AB_CPU, AB_MEMORY, AB_STORAGE, AB_CRYSTALHD, -1 } },
+	{ STR_ABOUT_HEAD_SOFTWARE, { AB_SPRITE, AB_SYSTEM, AB_KERNEL, AB_FIRMWARE, AB_TEST, -1 } },
+	{ STR_ABOUT_HEAD_NETWORK, { AB_ETH, AB_WIFI, -1 } },
+	{ STR_ABOUT_HEAD_RUNNING, { AB_UP, AB_BOOTS, -1 } },
+};
 
 // Undocumented, as Android's build number is: About's System line, tapped seven times with
 // under 1.5 s between taps, turns testing updates on (sprite-helper's test-set, into
@@ -5271,8 +5282,8 @@ static void smbios_done(char *reply, void *data) {
 
 static void about_build(lv_obj_t *parent) {
 	static const struct { const char *icon, *name; } rows[N_ABOUT] = {
-		[AB_MODEL] = { UI_ICON_MONITOR, STR_ABOUT_ROW_MODEL },
-		[AB_SCREEN] = { UI_ICON_TV_MINIMAL, STR_ABOUT_ROW_SCREEN },
+		[AB_MODEL] = { UI_ICON_TV_MINIMAL, STR_ABOUT_ROW_MODEL },
+		[AB_SCREEN] = { UI_ICON_RECTANGLE_HORIZONTAL, STR_ABOUT_ROW_SCREEN },
 		[AB_TOUCH] = { UI_ICON_POINTER, STR_ABOUT_ROW_TOUCH },
 		[AB_FIRMWARE] = { UI_ICON_MICROCHIP, STR_ABOUT_ROW_FIRMWARE },
 		[AB_CPU] = { UI_ICON_CPU, STR_ABOUT_ROW_CPU },
@@ -5281,53 +5292,57 @@ static void about_build(lv_obj_t *parent) {
 		[AB_ETH] = { UI_ICON_NETWORK, STR_ABOUT_ROW_ETHERNET },
 		[AB_WIFI] = { UI_ICON_WIFI, STR_ABOUT_ROW_WIFI },
 		[AB_UP] = { UI_ICON_CLOCK, STR_ABOUT_ROW_UP },
-		[AB_BOOTS] = { UI_ICON_POWER, STR_ABOUT_ROW_BOOTS },
+		[AB_BOOTS] = { UI_ICON_CIRCLE_POWER, STR_ABOUT_ROW_BOOTS },
 		[AB_SPRITE] = { UI_ICON_LAYOUT_GRID, STR_ABOUT_ROW_SPRITE },
 		[AB_SYSTEM] = { UI_ICON_PACKAGE, STR_ABOUT_ROW_SYSTEM },
 		[AB_KERNEL] = { UI_ICON_TERMINAL, STR_ABOUT_ROW_KERNEL },
 		[AB_CRYSTALHD] = { UI_ICON_CLAPPERBOARD, STR_ABOUT_ROW_CRYSTALHD },
 		[AB_TEST] = { UI_ICON_FLASK_CONICAL, STR_ABOUT_ROW_TEST_UNIT },
 	};
-	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_remove_style_all(card);
-	lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
-	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_pad_hor(card, 16, 0);
-	lv_obj_set_style_pad_ver(card, 4, 0);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-	for (int i = 0; i < N_ABOUT; i++) {
-		lv_obj_t *r = about_row[i] = lv_obj_create(card);
-		lv_obj_remove_style_all(r);
-		lv_obj_set_size(r, LV_PCT(100), ABOUT_ROW_H);
-		lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		lv_obj_set_style_pad_column(r, 12, 0);
-		// a hairline under each but the last showing (about_show)
-		lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
-		lv_obj_set_style_border_width(r, 1, 0);
-		lv_obj_set_style_border_color(r, lv_color_hex(C_BG), 0);
-		lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-		lv_obj_t *ic = lv_label_create(r);
-		lv_label_set_text(ic, rows[i].icon);
-		lv_obj_set_style_text_font(ic, &sprite_ui_24, 0);
-		lv_obj_set_style_text_color(ic, lv_color_hex(C_ACCENT), 0);
-		lv_obj_set_width(ic, 24);
-		lv_obj_t *nm = lv_label_create(r);
-		lv_label_set_text(nm, rows[i].name);
-		lv_obj_set_style_text_font(nm, &lv_font_montserrat_16, 0);
-		lv_obj_set_style_text_color(nm, lv_color_hex(C_DIM), 0);
-		lv_obj_set_width(nm, 112);
-		lv_obj_t *v = about_val[i] = lv_label_create(r);
-		lv_label_set_text(v, "");
-		lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
-		lv_obj_set_style_text_font(v, &lv_font_montserrat_16, 0);
-		lv_obj_set_style_text_color(v, lv_color_hex(C_TEXT), 0);
-		lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
-		lv_obj_set_flex_grow(v, 1);
-		lv_obj_set_height(v, lv_font_get_line_height(&lv_font_montserrat_16));
+	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
+		about_head[g] = section(parent, about_groups[g].head);
+		lv_obj_t *card = about_card[g] = lv_obj_create(parent);
+		lv_obj_remove_style_all(card);
+		lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+		lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
+		lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+		lv_obj_set_style_radius(card, 12, 0);
+		lv_obj_set_style_pad_hor(card, 16, 0);
+		lv_obj_set_style_pad_ver(card, 4, 0);
+		lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+		lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+		for (const int *ip = about_groups[g].rows; *ip >= 0; ip++) {
+			int i = *ip;
+			lv_obj_t *r = about_row[i] = lv_obj_create(card);
+			lv_obj_remove_style_all(r);
+			lv_obj_set_size(r, LV_PCT(100), ABOUT_ROW_H);
+			lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+			lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+			lv_obj_set_style_pad_column(r, 12, 0);
+			// a hairline under each but the last showing (about_show)
+			lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+			lv_obj_set_style_border_width(r, 1, 0);
+			lv_obj_set_style_border_color(r, lv_color_hex(C_BG), 0);
+			lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+			lv_obj_t *ic = lv_label_create(r);
+			lv_label_set_text(ic, rows[i].icon);
+			lv_obj_set_style_text_font(ic, &sprite_ui_24, 0);
+			lv_obj_set_style_text_color(ic, lv_color_hex(C_ACCENT), 0);
+			lv_obj_set_width(ic, 24);
+			lv_obj_t *nm = lv_label_create(r);
+			lv_label_set_text(nm, rows[i].name);
+			lv_obj_set_style_text_font(nm, &lv_font_montserrat_16, 0);
+			lv_obj_set_style_text_color(nm, lv_color_hex(C_DIM), 0);
+			lv_obj_set_width(nm, 112);
+			lv_obj_t *v = about_val[i] = lv_label_create(r);
+			lv_label_set_text(v, "");
+			lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+			lv_obj_set_style_text_font(v, &lv_font_montserrat_16, 0);
+			lv_obj_set_style_text_color(v, lv_color_hex(C_TEXT), 0);
+			lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+			lv_obj_set_flex_grow(v, 1);
+			lv_obj_set_height(v, lv_font_get_line_height(&lv_font_montserrat_16));
+		}
 	}
 	lv_obj_add_flag(about_row[AB_SYSTEM], LV_OBJ_FLAG_CLICKABLE); // (the taps above)
 	lv_obj_add_event_cb(about_row[AB_SYSTEM], about_system_tapped, LV_EVENT_CLICKED, NULL);
@@ -5348,16 +5363,22 @@ static void about_show(void) {
 		[AB_SPRITE] = a.sprite, [AB_SYSTEM] = a.system, [AB_KERNEL] = a.kernel,
 		[AB_CRYSTALHD] = a.crystalhd, [AB_TEST] = a.test_unit ? STR_ABOUT_TEST_UNIT : "",
 	};
-	lv_obj_t *last = NULL;
-	for (int i = 0; i < N_ABOUT; i++) {
-		bool show = v[i][0] && (i != AB_WIFI || a.wifi_present);
-		show_if(about_row[i], show);
-		if (!show) continue;
-		set_text(about_val[i], v[i]); // (only if it changed)
-		lv_obj_set_style_border_width(about_row[i], 1, 0);
-		last = about_row[i];
+	// a hairline under each row but the last showing in its card; a group with none showing goes, heading and all
+	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
+		lv_obj_t *last = NULL;
+		for (const int *ip = about_groups[g].rows; *ip >= 0; ip++) {
+			int i = *ip;
+			bool show = v[i][0] && (i != AB_WIFI || a.wifi_present);
+			show_if(about_row[i], show);
+			if (!show) continue;
+			set_text(about_val[i], v[i]); // (only if it changed)
+			lv_obj_set_style_border_width(about_row[i], 1, 0);
+			last = about_row[i];
+		}
+		if (last) lv_obj_set_style_border_width(last, 0, 0);
+		show_if(about_head[g], last != NULL);
+		show_if(about_card[g], last != NULL);
 	}
-	if (last) lv_obj_set_style_border_width(last, 0, 0);
 }
 
 static lv_obj_t *rail_new(lv_obj_t *page);
@@ -5775,8 +5796,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(name_host_label, &lv_font_montserrat_16, 0);
 	row_pressable(nr, name_clicked, NULL);
 	name_refresh();
-	section(pa, STR_ABOUT_HEAD);
-	about_build(pa);
+	about_build(pa); // (its own headings)
 	// Erasing it for its next owner (openframe-scripts' of-reset), asked twice
 	section(pa, STR_ERASE_HEAD);
 	lv_obj_t *el = lv_label_create(pa);
