@@ -9,11 +9,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-LUCIDE=0.460.0
+LUCIDE=1.72.0
 BRAND_BIG=48 # px: a brand's mark on the home screen's 88 px tiles (src/brand/README.md)
 UI_ICONS="volume-2 sun wifi refresh-cw info power monitor monitor-off server microchip cpu memory-stick hard-drive network tv-minimal pointer clock layout-grid package terminal clapperboard flask-conical airplay radio" # Settings' tabs, then About's details, then Now Playing's sources
-# npm's published integrity for that version (npm view lucide-static@0.460.0 dist.integrity)
-LUCIDE_INTEGRITY=sha512-X6pIdg7jVxv7YQ/uR241hwhNiztcAfmj181TbcX7HCxxk/3mGaRtAc6b2ftUvQBufbJE6ehgyzO2uVsa604tWg==
+# npm's published integrity for that version (npm view lucide-static@1.72.0 dist.integrity)
+LUCIDE_INTEGRITY=sha512-QhdZ60O7Zcs/e8gw40uMfEn055xZTHBZoNi0xb+/1R2dTd0v4FXS46VL6rKSwC+V92tLBiqsAbCcijy7Wy4j4w==
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
