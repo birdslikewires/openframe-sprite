@@ -21,8 +21,9 @@
 ##    it starts from internal memory or USB, its memory, free and total storage, swap in use,
 ##    how long it's been up, and whether it's a test unit (channel=testing, from
 ##    OF-BOOT/settings/test.txt) or not (release).
-##  It's a plain HTTPS GET with those in the query; the server answers 204 and keeps them
-##  without the address it came from. It's part of sprite: removing sprite removes it, and
+##  It's a plain HTTPS GET with those in the query; the server answers 204, and logs it with
+##  the address it came from, as it does every request, for 14 days. It's part of sprite:
+##  removing sprite removes it, and
 ##  'systemctl disable --now sprite-ping.timer' stops it (the ping as it goes down too, from
 ##  the next start).
 
