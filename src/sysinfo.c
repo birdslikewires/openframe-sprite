@@ -561,7 +561,7 @@ void sysinfo_about(struct sprite_about *a) {
 	char ver[40], vendor[40];
 	sys_line("/sys/class/dmi/id/bios_version", ver, sizeof ver);
 	sys_line("/sys/class/dmi/id/bios_vendor", vendor, sizeof vendor);
-	if (ver[0] && vendor[0]) snprintf(a->firmware, sizeof a->firmware, STR_ABOUT_FIRMWARE, ver, vendor);
+	if (ver[0] && vendor[0]) snprintf(a->firmware, sizeof a->firmware, STR_ABOUT_FIRMWARE, vendor, ver);
 	else snprintf(a->firmware, sizeof a->firmware, "%s", ver[0] ? ver : vendor);
 	cpu_text(a->cpu, sizeof a->cpu);
 

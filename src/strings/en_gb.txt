@@ -600,8 +600,8 @@ about.row.system = System
 about.row.kernel = Kernel
 about.row.crystalhd = Crystal HD
 about.row.test_unit = Test unit
-# Firmware: %s the version, %s who made it
-about.firmware = %s, %s
+# Firmware: %s who made it, %s the version (BirdsLikeWires 26.11.32)
+about.firmware = %s %s
 # Processor: %s the chip (Intel Atom Z520), %s its speed in GHz
 about.cpu = %s, %s GHz
 # Memory: %ld free, %ld in all, in MB
