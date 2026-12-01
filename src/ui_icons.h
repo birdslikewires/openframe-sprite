@@ -17,6 +17,7 @@
 #define UI_ICON_RECTANGLE_HORIZONTAL "\xee\x8d\xb6"
 #define UI_ICON_POINTER "\xee\x87\xa8"
 #define UI_ICON_CLOCK "\xee\x82\x87"
+#define UI_ICON_ROTATE_CW "\xee\x85\x89"
 #define UI_ICON_LAYOUT_GRID "\xee\x83\xbf"
 #define UI_ICON_PACKAGE "\xee\x84\xa9"
 #define UI_ICON_TERMINAL "\xee\x86\x81"

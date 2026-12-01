@@ -5292,7 +5292,7 @@ static void about_build(lv_obj_t *parent) {
 		[AB_ETH] = { UI_ICON_NETWORK, STR_ABOUT_ROW_ETHERNET },
 		[AB_WIFI] = { UI_ICON_WIFI, STR_ABOUT_ROW_WIFI },
 		[AB_UP] = { UI_ICON_CLOCK, STR_ABOUT_ROW_UP },
-		[AB_BOOTS] = { UI_ICON_POWER, STR_ABOUT_ROW_BOOTS },
+		[AB_BOOTS] = { UI_ICON_ROTATE_CW, STR_ABOUT_ROW_BOOTS },
 		[AB_SPRITE] = { UI_ICON_LAYOUT_GRID, STR_ABOUT_ROW_SPRITE },
 		[AB_SYSTEM] = { UI_ICON_PACKAGE, STR_ABOUT_ROW_SYSTEM },
 		[AB_KERNEL] = { UI_ICON_TERMINAL, STR_ABOUT_ROW_KERNEL },
@@ -5392,7 +5392,7 @@ static void build_settings(lv_obj_t *scr) {
 
 	lv_obj_t *rail = rail_new(page_settings);
 	// The tabs for settings, in alphabetical order; then, under a line, About, which isn't
-	// settings so much as the unit itself. Restart and Switch off are in the power pull-down.
+	// settings so much as the unit itself. Restart and Power off are in the power pull-down.
 	settings_tab_new(rail, TAB_AUDIO, UI_ICON_VOLUME_2, STR_TAB_AUDIO);
 	settings_tab_new(rail, TAB_DISPLAY, UI_ICON_SUN, STR_TAB_DISPLAY);
 	lv_obj_t *nt = settings_tab_new(rail, TAB_NETWORK, UI_ICON_WIFI, STR_TAB_NETWORK);
