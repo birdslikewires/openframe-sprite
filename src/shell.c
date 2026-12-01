@@ -2398,16 +2398,24 @@ static void pull_chosen(lv_event_t *e) {
 	else power_ask(!strcmp(what, "reboot"));
 }
 
-static void pull_tile(lv_obj_t *row, const char *glyph, uint32_t glyph_color, const char *name, const char *what) {
+// A tile in the pull-down: a lighter box with a glyph and its name; Power off's is a red
+// button, as Sprite's other red buttons are (white on red reads better than a red glyph).
+static void pull_tile(lv_obj_t *row, const char *glyph, bool danger, const char *name, const char *what) {
 	lv_obj_t *t = lv_obj_create(row);
 	lv_obj_remove_style_all(t);
 	lv_obj_set_size(t, PULL_TILE_W, PULL_TILE_H);
 	lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_row(t, 10, 0);
-	lv_obj_set_style_bg_color(t, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(t, LV_OPA_10, 0);
-	lv_obj_set_style_bg_opa(t, LV_OPA_20, LV_STATE_PRESSED);
+	if (danger) {
+		lv_obj_set_style_bg_color(t, lv_color_hex(C_BUTTON_DANGER), 0);
+		lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(t, lv_color_darken(lv_color_hex(C_BUTTON_DANGER), LV_OPA_20), LV_STATE_PRESSED);
+	} else {
+		lv_obj_set_style_bg_color(t, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(t, LV_OPA_10, 0);
+		lv_obj_set_style_bg_opa(t, LV_OPA_20, LV_STATE_PRESSED);
+	}
 	rounded(t);
 	lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_remove_flag(t, LV_OBJ_FLAG_SCROLLABLE);
@@ -2415,7 +2423,7 @@ static void pull_tile(lv_obj_t *row, const char *glyph, uint32_t glyph_color, co
 	lv_obj_t *g = lv_label_create(t);
 	lv_label_set_text(g, glyph);
 	lv_obj_set_style_text_font(g, &sprite_ui_24, 0);
-	lv_obj_set_style_text_color(g, lv_color_hex(glyph_color), 0);
+	lv_obj_set_style_text_color(g, lv_color_hex(C_TEXT), 0);
 	lv_obj_t *l = lv_label_create(t);
 	lv_label_set_text(l, name);
 	lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
@@ -2447,9 +2455,9 @@ static void pull_build(void) {
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 16, 0);
 	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-	pull_tile(row, UI_ICON_MONITOR_OFF, C_TEXT, STR_PULL_SCREEN_OFF, "sleep");
-	pull_tile(row, UI_ICON_REFRESH_CW, C_TEXT, STR_POWER_RESTART, "reboot");
-	pull_tile(row, UI_ICON_POWER, C_BUTTON_DANGER, STR_POWER_OFF, "poweroff");
+	pull_tile(row, UI_ICON_MONITOR_OFF, false, STR_PULL_SCREEN_OFF, "sleep");
+	pull_tile(row, UI_ICON_REFRESH_CW, false, STR_POWER_RESTART, "reboot");
+	pull_tile(row, UI_ICON_POWER, true, STR_POWER_OFF, "poweroff");
 	pull_place(0);
 }
 
