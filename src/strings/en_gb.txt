@@ -284,7 +284,7 @@ display.colour_reset = Reset
 test.steps = Every step should look different from its neighbours, the darkest and lightest included. Tap for the next.
 test.ramps = Each should be smooth from end to end, with no bands, and the grey with no tint. Tap for the next.
 test.gamma = From a step back, the square that disappears into the lines shows the screen's gamma (2.2 is ideal). Grey balance makes the squares the colour of the lines. Tap for the next.
-test.white = White, to compare with paper or another screen: Warmth sets its colour. Tap to finish.
+test.white = White, to compare with paper or another screen. Warmth sets its colour. Tap to finish.
 # A heading over the choice of screensaver (only when one's been installed from the Shop) and
 # Now Playing's switch, and the built-in screensaver, first in the list
 display.head.saver = SCREENSAVER
@@ -396,7 +396,7 @@ entry.password_for = Password for %s
 # Under the box
 entry.network_name.hint = Exactly as it's written, capitals and all
 entry.wifi_password.hint = 8 to 63 characters, or none for an open network
-entry.ssh_password.hint = For logging in as "of" over SSH: 8 to 64 characters
+entry.ssh_password.hint = For logging in as "of" over SSH, 8 to 64 characters
 entry.device_name.hint = Any name, such as Kitchen. None for openframe
 entry.password.hint = 8 to 63 characters
 # The keyboard's button
@@ -454,7 +454,7 @@ ssh.and_keys = , and keys
 # Status
 ssh.keys_only = By key only (no password)
 # Status
-ssh.off = Off: set a password to log in remotely
+ssh.off = Off until a password is set
 # Button
 ssh.set_password = Set password
 # Button
@@ -535,7 +535,7 @@ upd.head.firmware = FIRMWARE
 upd.firmware = Firmware
 # Beside the firmware
 upd.firmware.when = At the next restart
-upd.firmware.note = Firmware will be updated on the next reboot. Progress will be shown on screen. Don't power off while this happens!
+upd.firmware.note = We update the firmware at the next restart. Please don't power off!
 # Heading in the list
 upd.head.openframe = OPENFRAME
 # Heading in the list
@@ -635,7 +635,7 @@ about.crystalhd.no_driver = %s, no driver
 about.test_unit = Updates before they're released
 # Undocumented: About's System line tapped seven times. Title and note, turning testing on
 about.test.on_ask = Take updates before they're released?
-about.test.on_ask.note = This OpenFrame will install OpenBeak's updates as soon as they're built, before they're released to everyone. An update that isn't ready yet could stop it from starting.
+about.test.on_ask.note = This OpenFrame will install updates as soon as they're built, before they're released to everyone. An update that isn't ready yet could stop the OpenFrame from starting.
 # Title and note, turning it off
 about.test.off_ask = Back to released updates?
 about.test.off_ask.note = This OpenFrame will take released updates only. What's installed now stays until the released updates catch up.
@@ -649,7 +649,7 @@ about.test.off = Released updates only
 about.test.not_changed = Testing wasn't changed
 # Heading
 erase.head = ERASE
-erase.note = Remove all personal information, settings, and apps. Installed updates and touch calibration are retained, everything else goes.
+erase.note = Remove all personal information, settings and apps. Installed updates and touch calibration are kept, and everything else goes.
 # Button, and in the question
 erase.button = Erase everything
 # Title
@@ -662,46 +662,46 @@ erase.sure = Are you sure?
 erase.sure.note = Everything on this OpenFrame will be erased. This can't be undone.
 # Title
 erase.erasing = Erasing...
-erase.erasing.note = This takes a few minutes. The OpenFrame restarts by itself when it's done. Don't switch it off!
+erase.erasing.note = This takes a few minutes, and then the OpenFrame restarts by itself. Please don't power off!
 # Title
-erase.failed = OpenFrame was not erased
+erase.failed = The OpenFrame wasn't erased
 
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = Once an hour, and when they restart or switch off, OpenFrame devices send a check-in message to openbeak.net. This "heartbeat" includes some of the OpenFrame's information; its model, firmware chip health, whether a kernel update has ever failed, and how full are the memory and storage. Nothing else is sent. This helps us see how many OpenFrames are still running, and whether updates have reached them.
+info.ping = OpenFrame devices send occasional check-in messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, whether they're able to accept updates, and whether those updates have reached them. This "ping" includes only device information, including; the OpenFrame model, firmware chip health, whether a kernel update has ever failed, and how full are the memory and storage.
 
 ## Power
-# Drawn down from the status bar, which has Screen off, Restart and Switch off
+# Drawn down from the status bar, which has Screen off, Restart and Power off
 
 # Button: the screen off now, until a touch
 pull.screen_off = Screen off
 # Button
 power.restart = Restart
 # Button
-power.off = Switch off
+power.off = Power off
 # Title
 power.restart_ask = Restart the OpenFrame?
 # Title
-power.off_ask = Switch off the OpenFrame?
+power.off_ask = Power off the OpenFrame?
 # With firmware to update
-power.restart_ask.firmware = We update your firmware when the OpenFrame restarts. The screen will show the progress for a minute or two, then it restarts once more by itself. Don't power off while it happens!
-power.restart_ask.note = It will be back in about half a minute.
+power.restart_ask.firmware = We update the firmware when the OpenFrame restarts. The screen shows the progress for a minute or two, and then we restart once more. Please don't power off!
+power.restart_ask.note = We'll be back in about half a minute.
 # With firmware to update
-power.off_ask.firmware = After shutdown, turn it off at the plug. The firmware update waiting happens the next time it starts.
-power.off_ask.note = After shutdown, turn it off at the plug.
+power.off_ask.firmware = Once we've shut down, switch off at the plug. The firmware update waiting happens the next time we start.
+power.off_ask.note = Once we've shut down, switch off at the plug.
 # Title while an update installs
 power.updating = An update is being installed
 power.updating.restart = The OpenFrame can restart as soon as it's finished, usually within a few minutes.
-power.updating.off = The OpenFrame can switch off as soon as it's finished, usually within a few minutes.
+power.updating.off = The OpenFrame can power off as soon as it's finished, usually within a few minutes.
 # Button
 power.restart_when_done = Restart when done
 # Button
-power.off_when_done = Switch off when done
+power.off_when_done = Power off when done
 # Toast
-power.will_restart = OpenFrame will restart once the update has finished
+power.will_restart = The OpenFrame will restart once the update has finished
 # Toast
-power.will_off = OpenFrame will switch off once the update has finished
+power.will_off = The OpenFrame will power off once the update has finished
 
 ## Services
 # Apps that run in the background (kind=service), switched on and off here
