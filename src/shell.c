@@ -5189,12 +5189,12 @@ static void saver_build(lv_obj_t *parent) {
 #define ABOUT_ROW_H 40
 
 // The groups, in order, and their rows, in order (ending -1): the unit itself, what it runs
-// (from the top down), its connections, and how long and how often it's run.
+// (from the top down), its connections, and how often and how long it's run.
 static const struct { const char *head; int rows[8]; } about_groups[N_ABOUT_GROUPS] = {
 	{ STR_ABOUT_HEAD_HARDWARE, { AB_MODEL, AB_SCREEN, AB_TOUCH, AB_CPU, AB_MEMORY, AB_STORAGE, AB_CRYSTALHD, -1 } },
 	{ STR_ABOUT_HEAD_SOFTWARE, { AB_SPRITE, AB_SYSTEM, AB_KERNEL, AB_FIRMWARE, AB_TEST, -1 } },
 	{ STR_ABOUT_HEAD_NETWORK, { AB_ETH, AB_WIFI, -1 } },
-	{ STR_ABOUT_HEAD_RUNNING, { AB_UP, AB_BOOTS, -1 } },
+	{ STR_ABOUT_HEAD_RUNNING, { AB_BOOTS, AB_UP, -1 } },
 };
 
 // Undocumented, as Android's build number is: About's System line, tapped seven times with
@@ -5292,7 +5292,7 @@ static void about_build(lv_obj_t *parent) {
 		[AB_ETH] = { UI_ICON_NETWORK, STR_ABOUT_ROW_ETHERNET },
 		[AB_WIFI] = { UI_ICON_WIFI, STR_ABOUT_ROW_WIFI },
 		[AB_UP] = { UI_ICON_CLOCK, STR_ABOUT_ROW_UP },
-		[AB_BOOTS] = { UI_ICON_CIRCLE_POWER, STR_ABOUT_ROW_BOOTS },
+		[AB_BOOTS] = { UI_ICON_POWER, STR_ABOUT_ROW_BOOTS },
 		[AB_SPRITE] = { UI_ICON_LAYOUT_GRID, STR_ABOUT_ROW_SPRITE },
 		[AB_SYSTEM] = { UI_ICON_PACKAGE, STR_ABOUT_ROW_SYSTEM },
 		[AB_KERNEL] = { UI_ICON_TERMINAL, STR_ABOUT_ROW_KERNEL },

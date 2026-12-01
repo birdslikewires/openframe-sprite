@@ -578,7 +578,7 @@ upd.sprite_restarts.nover = It restarts in a moment, and carries on where it was
 
 ## About
 
-# Headings over the details, a card under each: the unit itself, what it runs, its connections, and how long and how often it's run
+# Headings over the details, a card under each: the unit itself, what it runs, its connections, and how often and how long it's run
 about.head.hardware = HARDWARE
 about.head.software = SOFTWARE
 about.head.network = NETWORK
