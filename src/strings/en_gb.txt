@@ -92,8 +92,9 @@ shop.tab.apps = Apps
 shop.tab.installed = Installed
 # At the top of the Apps tab
 shop.free_note = Everything here is free. The apps are made by other people, and the "shop" brings them to the OpenFrame.
-# Headings in the Apps tab, when it has more than one kind (apps, services, screensavers)
+# Headings in the Apps tab, when it has more than one kind (apps, games, services, screensavers)
 shop.head.apps = APPS
+shop.head.games = GAMES
 shop.head.services = SERVICES
 shop.head.screensavers = SCREENSAVERS
 # Under the services' heading

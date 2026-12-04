@@ -6088,8 +6088,9 @@ static void shop_remove_clicked(lv_event_t *e) {
 	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
 }
 
-// Which of the Shop's lists an app is in: 0 apps, 1 services, 2 screensavers
-static int shop_kind(const struct shop_app *a) { return a->saver ? 2 : a->service ? 1 : 0; }
+// Which of the Shop's lists an app is in: 0 apps, 1 games, 2 services, 3 screensavers
+#define SHOP_KINDS 4
+static int shop_kind(const struct shop_app *a) { return a->saver ? 3 : a->service ? 2 : a->game ? 1 : 0; }
 
 // What an app's button does: Get it, Update it, Open it, (a screensaver) Choose it or (a service) find it in Settings
 enum shop_act { ACT_GET, ACT_UPDATE, ACT_OPEN, ACT_CHOOSE, ACT_SERVICE };
@@ -6201,15 +6202,15 @@ static void shop_build_tab(int t) {
 		if (!n) shop_text(p, STR_SHOP_NONE_INSTALLED, &lv_font_montserrat_20, C_TEXT);
 		return;
 	}
-	// the apps, then the services and the screensavers, each under a heading of their own (and the apps under one too, when there's more than one kind)
-	int n[3] = { 0 }, kinds = 0;
+	// the apps, then the games, the services and the screensavers, each under a heading of their own (and the apps under one too, when there's more than one kind)
+	int n[SHOP_KINDS] = { 0 }, kinds = 0;
 	for (int i = 0; i < shop_count(); i++)
 		if (shop_get(i)->listed) n[shop_kind(shop_get(i))]++;
-	for (int k = 0; k < 3; k++) kinds += n[k] > 0;
+	for (int k = 0; k < SHOP_KINDS; k++) kinds += n[k] > 0;
 	if (!kinds) { shop_text(p, STR_SHOP_NONE_APPS, &lv_font_montserrat_20, C_TEXT); return; }
-	static const char *const heads[3] = { STR_SHOP_HEAD_APPS, STR_SHOP_HEAD_SERVICES, STR_SHOP_HEAD_SCREENSAVERS };
-	static const char *const notes[3] = { NULL, STR_SHOP_SERVICES_NOTE, STR_SHOP_SAVERS_NOTE };
-	for (int k = 0; k < 3; k++) {
+	static const char *const heads[SHOP_KINDS] = { STR_SHOP_HEAD_APPS, STR_SHOP_HEAD_GAMES, STR_SHOP_HEAD_SERVICES, STR_SHOP_HEAD_SCREENSAVERS };
+	static const char *const notes[SHOP_KINDS] = { NULL, NULL, STR_SHOP_SERVICES_NOTE, STR_SHOP_SAVERS_NOTE };
+	for (int k = 0; k < SHOP_KINDS; k++) {
 		if (!n[k]) continue;
 		if (kinds > 1) section(p, heads[k]);
 		if (notes[k]) shop_text(p, notes[k], &lv_font_montserrat_16, C_DIM);

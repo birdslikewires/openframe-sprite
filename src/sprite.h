@@ -126,6 +126,7 @@ struct shop_app {
 	uint32_t color;
 	bool saver;                     // a screensaver (kind=screensaver)
 	bool service;                   // a service (kind=service)
+	bool game;                      // an app the Shop lists under Games (X-Sprite-Category: games)
 	char version[64];               // the newest the Shop offers (or, if it doesn't offer it, what's installed)
 	char installed[64];             // the version installed, or "" if it isn't
 	bool listed;                    // the Shop offers it (not, if it was installed by hand or has left the Shop)
