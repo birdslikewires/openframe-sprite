@@ -137,11 +137,12 @@ int shop_count(void);
 struct shop_app *shop_get(int i);             // by name
 struct shop_app *shop_find(const char *id);
 int shop_vercmp(const char *a, const char *b); // Debian's version order: <0, 0 or >0
-long shop_lists_age(void);                    // seconds since the lists were fetched, -1 if never
+bool shop_lists_here(void);                   // whether there's a list of what the Shop offers yet
 enum shop_job_state { SHOP_JOB_NONE, SHOP_JOB_RUNNING, SHOP_JOB_DONE, SHOP_JOB_FAILED };
 struct shop_job {
 	enum shop_job_state state;
 	bool remove;                    // a removal (else an install)
+	bool update;                    // an install of an app that was installed already (an update)
 	char id[48];
 	int percent;
 	char reason[96];                // when it failed: "error: helper.shop_*"

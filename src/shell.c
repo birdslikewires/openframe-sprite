@@ -5891,7 +5891,7 @@ enum { SHOP_APPS, SHOP_INSTALLED, SHOP_TABS }; // (screensavers are in Apps, und
 #define SHOP_ROW_H 84             // a row of a list: its icon, name and summary, and a button
 #define SHOP_ICON 64              // the icon in a row
 #define SHOP_POLL_MS 400          // how often the job's status is read while it runs
-#define SHOP_LIST_OLD_S (30 * 60) // the list is fetched again as the Shop opens if it's older than this
+#define SHOP_LIST_OLD_MS (30 * 60 * 1000) // the list is fetched again as the Shop opens if the Shop fetched it longer ago than this, or not since Sprite started
 #define SHOP_QR 150               // the QR code to an app's community, and the white margin a phone needs round it
 #define SHOP_QR_MARGIN 8
 #define SHOP_CARD_PAD 12          // round and between the icon and the button on the card at the top of an app's page
@@ -5902,6 +5902,7 @@ static lv_obj_t *shop_app_head, *shop_app_body; // an app's page: its card, name
 static lv_timer_t *shop_timer;    // reads the job's status while it runs
 static struct shop_job shop_job;  // as last read
 static bool shop_refreshing;      // fetching the list
+static double shop_fetched_ms = -1; // when the Shop last fetched it (now_ms), -1 if it hasn't since Sprite started
 static char shop_req_id[48], shop_ask_id[48];  // the app asked for, and the one a removal's being asked about
 static bool shop_req_remove;
 // The progress shown for the job, in its row and on its page, updated in place as it goes (shop_render makes them again). Each leaves the list as its bar is deleted (shop_prog_gone), however its row or page was made again, so nothing's ever updated after it's gone.
@@ -5978,10 +5979,10 @@ static void shop_prog_update(void) {
 	}
 }
 
-static void shop_failed(const char *id, bool remove, const char *reason) {
-	struct shop_app *a = shop_find(id);
+// name: the app's, found before the list was read again, which may no longer have it (the Shop's stopped offering it, the reason the install failed)
+static void shop_failed(const char *name, bool remove, const char *reason) {
 	char t[128];
-	snprintf(t, sizeof t, remove ? STR_SHOP_FAILED_REMOVE : STR_SHOP_FAILED_INSTALL, a ? a->name : id);
+	snprintf(t, sizeof t, remove ? STR_SHOP_FAILED_REMOVE : STR_SHOP_FAILED_INSTALL, name);
 	late_dialog(t, reason_text(reason[0] ? reason : "error: helper.shop_failed"));
 }
 
@@ -5996,20 +5997,25 @@ static void shop_poll(lv_timer_t *t) {
 	}
 	lv_timer_delete(shop_timer);
 	shop_timer = NULL;
-	if (!j.id[0]) snprintf(j.id, sizeof j.id, "%s", shop_job.id);
+	if (!j.id[0]) { // (no status at all)
+		snprintf(j.id, sizeof j.id, "%s", shop_job.id);
+		j.remove = shop_job.remove;
+	}
+	// one that ended without saying how (the helper killed, or out of memory) failed
+	if (j.state == SHOP_JOB_NONE) j.state = SHOP_JOB_FAILED;
 	shop_job = j;
-	// what it was before, for what to say
+	// what it was before, for what to say (whether it was an update, the helper noted as it began: the list may have been read again since it installed)
 	struct shop_app *a = shop_find(j.id);
 	char name[64];
 	snprintf(name, sizeof name, "%s", a ? a->name : j.id);
-	bool saver = a && a->saver, service = a && a->service, update = a && a->installed[0] && !j.remove;
+	bool saver = a && a->saver, service = a && a->service, update = j.update && !j.remove;
 	shop_load();
 	if (j.state == SHOP_JOB_DONE) {
 		char s[160];
 		snprintf(s, sizeof s, j.remove ? STR_SHOP_DONE_REMOVED : update ? STR_SHOP_DONE_UPDATED : saver ? STR_SHOP_DONE_SAVER : service ? STR_SHOP_DONE_SERVICE : STR_SHOP_DONE_INSTALLED, name);
 		show_toast(s, 4000);
 	} else if (j.state == SHOP_JOB_FAILED) {
-		shop_failed(j.id, j.remove, j.reason);
+		shop_failed(name, j.remove, j.reason);
 	}
 	shop_render();
 	sprite_lvgl_kick();
@@ -6024,7 +6030,8 @@ static void shop_requested(char *reply, void *data) {
 	if (!strcmp(st, "ok")) { shop_follow(); return; }
 	shop_job_read(&shop_job); // it didn't start (busy, say): as it really is
 	if (shop_job.state == SHOP_JOB_RUNNING) shop_follow();
-	shop_failed(shop_req_id, shop_req_remove, st);
+	struct shop_app *a = shop_find(shop_req_id);
+	shop_failed(a ? a->name : shop_req_id, shop_req_remove, st);
 	shop_render();
 }
 
@@ -6185,7 +6192,7 @@ static void shop_render_tab(int t) {
 static void shop_build_tab(int t) {
 	lv_obj_t *p = shop_panel[t];
 	lv_obj_clean(p);
-	if (t != SHOP_INSTALLED && shop_lists_age() < 0) { // never fetched
+	if (t != SHOP_INSTALLED && !shop_lists_here()) { // never fetched
 		if (shop_refreshing) {
 			shop_text(p, STR_SHOP_LOADING, &lv_font_montserrat_16, C_DIM);
 		} else {
@@ -6367,7 +6374,8 @@ static void shop_render(void) {
 
 static void shop_refreshed(char *reply, void *data) {
 	shop_refreshing = false;
-	helper_reply_status(reply); // (failing, the list there is stays, or the tabs say it couldn't be fetched)
+	// (failing, the list there is stays, or the tabs say it couldn't be fetched, and it's fetched again as the Shop next opens)
+	if (!strcmp(helper_reply_status(reply), "ok")) shop_fetched_ms = now_ms();
 	shop_load();
 	shop_render();
 	sprite_lvgl_kick();
@@ -6403,8 +6411,7 @@ static void shop_open(void) {
 	if (shop_busy()) shop_follow();
 	shop_load();
 	shop_page_id[0] = 0;
-	long age = shop_lists_age();
-	if (age < 0 || age > SHOP_LIST_OLD_S) shop_refresh();
+	if (!shop_lists_here() || shop_fetched_ms < 0 || now_ms() - shop_fetched_ms > SHOP_LIST_OLD_MS) shop_refresh();
 	shop_render();
 	shop_show_tab(SHOP_APPS); // at its first tab, as Settings opens at its
 	show_page(page_shop);

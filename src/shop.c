@@ -221,17 +221,12 @@ void shop_load(void) {
 	wlr_log(WLR_INFO, "the Shop has %d apps", n_shop);
 }
 
-// How long ago the newest of the lists was fetched, in seconds, or -1 if there's none yet
-long shop_lists_age(void) {
+// Whether there's a list of apps.openbeak.net at all, fetched by the Shop or overnight. (Not how old it is: apt dates each list as the repository last changed, not as it was fetched, and the clock may be behind that, with no battery.)
+bool shop_lists_here(void) {
 	glob_t g;
-	time_t newest = 0;
-	if (glob(LISTS, 0, NULL, &g) == 0) {
-		struct stat st;
-		for (size_t i = 0; i < g.gl_pathc; i++)
-			if (stat(g.gl_pathv[i], &st) == 0 && st.st_mtime > newest) newest = st.st_mtime;
-		globfree(&g);
-	}
-	return newest ? (long)(time(NULL) - newest) : -1;
+	if (glob(LISTS, 0, NULL, &g) != 0) return false; // (none: GLOB_NOMATCH)
+	globfree(&g);
+	return true;
 }
 
 /* ---- the helper's job ---- */
@@ -252,6 +247,7 @@ void shop_job_read(struct shop_job *j) {
 		else if (!strcmp(k, "state")) snprintf(state, sizeof state, "%s", v);
 		else if (!strcmp(k, "percent")) j->percent = atoi(v);
 		else if (!strcmp(k, "reason")) snprintf(j->reason, sizeof j->reason, "%s", v);
+		else if (!strcmp(k, "update")) j->update = !strcmp(v, "yes");
 	}
 	// (the unit's entry is a link to its invocation id, which names no file: lstat, as anything that follows it finds nothing)
 	struct stat st, unit;

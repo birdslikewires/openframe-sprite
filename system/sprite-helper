@@ -340,14 +340,18 @@ shares_without() {
 	' "$SHARESTXT"
 }
 
-# The Shop: apps from apps.openbeak.net, which apt can only take ofapp-* packages from (openframe-scripts' pin). An install or a removal is a job of its own, the sprite-shop unit, one at a time, so closing the Shop or restarting Sprite doesn't cut it off. It reports in /run/sprite-shop/status, which Sprite reads, as key=value lines: action (install or remove), id, state (running, done or failed), percent (of the whole job) and reason (when it failed, as the helper's replies give one). What apt printed is in /run/sprite-shop/log.
+# The Shop: apps from apps.openbeak.net, which apt can only take ofapp-* packages from (openframe-scripts' pin). An install or a removal is a job of its own, the sprite-shop unit, one at a time, so closing the Shop or restarting Sprite doesn't cut it off. It reports in /run/sprite-shop/status, which Sprite reads, as key=value lines: action (install or remove), id, update (yes for an install of an app that was installed already), state (running, done or failed), percent (of the whole job) and reason (when it failed, as the helper's replies give one). A job that ends any other way says it failed. What apt printed is in /run/sprite-shop/log.
 SHOPDIR="/run/sprite-shop"
 APPSLIST="/etc/apt/sources.list.d/openframe-apps.list"
 
 shop_status() { # state percent [reason]
-	printf 'action=%s\nid=%s\nstate=%s\npercent=%s\nreason=%s\n' "$SHOP_ACTION" "$SHOP_ID" "$1" "$2" "${3:-}" > "$SHOPDIR/status.new" &&
+	SHOP_STATE=$1
+	printf 'action=%s\nid=%s\nupdate=%s\nstate=%s\npercent=%s\nreason=%s\n' "$SHOP_ACTION" "$SHOP_ID" "${SHOP_UPDATE:-no}" "$1" "$2" "${3:-}" > "$SHOPDIR/status.new" &&
 		mv -f "$SHOPDIR/status.new" "$SHOPDIR/status"
 }
+
+# app <id>'s package as dpkg has it: installed, not-installed, half-installed..., or nothing if it's never heard of it
+shop_pkg_state() { dpkg-query -W -f='${db:Status-Status}' "ofapp-$1" 2>/dev/null; }
 
 # apps.openbeak.net's list alone, which takes a second or two rather than the whole system's. The other lists are left as they are (List-Cleanup would otherwise delete them, as not in this source).
 shop_refresh() {
@@ -389,10 +393,13 @@ shop_fail() { shop_status failed "${2:-0}" "$1"; exit 1; }
 
 # The job itself, run by systemd as sprite-shop: install or remove app <id>.
 shop_job() {
-	SHOP_ACTION=$1 SHOP_ID=$2
-	local PKG="ofapp-$2" SIM BEFORE AFTER LEFT
+	SHOP_ACTION=$1 SHOP_ID=$2 SHOP_STATE=running
+	local PKG="ofapp-$2" SIM BEFORE WITH ONLY AFTER LEFT WAS REASON
+	# however it ends, it's said to (bash's error, or apt killed): what's still running when it does failed
+	trap '[ "$SHOP_STATE" != running ] || shop_status failed 0 "error: helper.shop_failed"' EXIT
 	[[ "$SHOP_ID" =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || exit 1
 	export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+	[ "$SHOP_ACTION" = install ] && [ "$(shop_pkg_state "$SHOP_ID")" = installed ] && SHOP_UPDATE=yes
 	: > "$SHOPDIR/log"
 	shop_status running 0
 	case "$SHOP_ACTION" in
@@ -418,22 +425,36 @@ shop_job() {
 			;;
 		remove)
 			shop_status running 5
+			# Only an app that's installed: otherwise (gone overnight, say) there's nothing of the Shop's to take, and its folder could be an app's of the same id installed by hand.
+			case "$(shop_pkg_state "$SHOP_ID")" in ""|not-installed) shop_fail "error: helper.shop_not_installed" ;; esac
 			# It alone goes (nothing depends on an app), then the packages only it needed, and not the ones already unneeded before it went, which aren't the Shop's business. (Worked out before it's stopped, so one that can't go is left running, as it was.)
 			SIM=$(apt-get -s -q purge "$PKG" 2>>"$SHOPDIR/log") || shop_fail "$(shop_reason)"
 			LEFT=$(awk '/^(Remv|Purg) / { print $2 }' <<< "$SIM")
 			[ -z "$LEFT" ] || [ "$LEFT" = "$PKG" ] || shop_fail "error: helper.shop_takes_others"
 			shop_status running 10
-			BEFORE=$(apt-get -s -q autoremove 2>/dev/null | awk '/^Remv / { print $2 }' | sort)
+			# What only it needed is worked out now, as things are, from what its removal would leave unneeded that isn't already. Not by comparing before and after, as the nightly update may be installing meanwhile, which can leave other packages unneeded, and they aren't the Shop's.
+			BEFORE=$(apt-get -s -q autoremove 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
+			WITH=$(apt-get -s -q purge --autoremove "$PKG" 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
+			ONLY=$(comm -13 <(echo "$BEFORE") <(echo "$WITH") | grep -vFx -- "$PKG")
 			shop_status running 20
+			WAS=$(systemctl show -P ActiveState "sprite-service-$SHOP_ID.service" 2>/dev/null)
 			systemctl stop "sprite-app-$SHOP_ID.service" "sprite-service-$SHOP_ID.service" 2>/dev/null
-			shop_apt 20 80 purge "$PKG" || shop_fail "$(shop_reason)"
+			if ! shop_apt 20 80 purge "$PKG"; then
+				# still here: a service that was running runs again
+				REASON=$(shop_reason)
+				[ "$WAS" = active ] && { service_start "$SHOP_ID" || true; }
+				shop_fail "$REASON"
+			fi
 			# gone: its switch with it, and stopped again in case it was started in the meantime (a switch, the boot's start), before its folder goes
 			rm -f -- "$SVCOFF/$SHOP_ID"
 			systemctl stop "sprite-app-$SHOP_ID.service" "sprite-service-$SHOP_ID.service" 2>/dev/null
-			AFTER=$(apt-get -s -q autoremove 2>/dev/null | awk '/^Remv / { print $2 }' | sort)
-			LEFT=$(comm -13 <(echo "$BEFORE") <(echo "$AFTER"))
-			# (left installed if this fails: they do no harm)
-			[ -z "$LEFT" ] || shop_apt 80 95 purge $LEFT || true
+			# Those still unneeded now, and only if removing them takes nothing else. (Left installed if not, or if this fails: they do no harm.)
+			AFTER=$(apt-get -s -q autoremove 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
+			LEFT=$(comm -12 <(echo "$ONLY") <(echo "$AFTER") | grep -v '^$')
+			if [ -n "$LEFT" ]; then
+				SIM=$(apt-get -s -q purge $LEFT 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
+				[ "$SIM" = "$LEFT" ] && { shop_apt 80 95 purge $LEFT || true; }
+			fi
 			# and what it kept, in the folder its sandbox gave it (DynamicUser's, under private/)
 			rm -rf --one-file-system -- "/var/lib/private/sprite-apps/$SHOP_ID"
 			rm -f -- "/var/lib/sprite-apps/$SHOP_ID"
@@ -825,6 +846,7 @@ case "$CMD" in
 		systemctl --quiet is-active sprite-shop.service && answer "error: helper.shop_busy"
 		mkdir -p -m 755 "$SHOPDIR" || answer "error: helper.shop_failed"
 		# (running at 0 before Sprite looks, rather than the last job's state)
+		[ "$CMD" = shop-install ] && [ "$(shop_pkg_state "$ARG")" = installed ] && SHOP_UPDATE=yes
 		SHOP_ACTION=${CMD#shop-} SHOP_ID=$ARG shop_status running 0
 		systemd-run --no-block --quiet --collect --unit=sprite-shop --description="the Shop's ${CMD#shop-} of $ARG" \
 			-p Nice=5 -p IOSchedulingClass=idle "$0" --shop-job "${CMD#shop-}" "$ARG" >/dev/null 2>&1 ||
