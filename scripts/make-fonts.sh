@@ -7,6 +7,9 @@
 #   src/font_text_32.c, _24.c, _20.c, _14.c  sprite_text_32/24/20/14: Now Playing's titles,
 #     artists, albums and sources, in Latin with its accents (printable ASCII, Latin-1, Latin Extended-A, and the
 #     typographic quotes, dashes and ellipsis), as LVGL's own Montserrat has ASCII only
+#   src/font_latin_16.c, _28.c  sprite_latin_16/28: those accents and marks alone, as the fallbacks
+#     of LVGL's Montserrat at those sizes, for the Shop's text from packages (sprite_text_20 is
+#     the 20's), so its names and descriptions keep their accents and LVGL's line spacing
 # Their output is committed, so building sprite needs neither the font nor FreeType. Run in
 # Debian Trixie (docker run --rm -v "$PWD:/w" -w /w debian:trixie bash scripts/make-fonts.sh):
 # it installs what it needs.
@@ -36,4 +39,11 @@ for px in 32 24 20 14; do
 	"$work/icon-font" "$TTF" "$px" "sprite_text_$px" $text > "$work/t$px.c"
 	with_licence "$work/t$px.c" > "src/font_text_$px.c"
 done
-ls -l src/font_clock_*.c src/font_text_*.c
+# The Shop's: the same, but for what LVGL's Montserrat hasn't
+latin=$( { seq 160 383; printf '%d\n' 0x2013 0x2014 0x2018 0x2019 0x201c 0x201d 0x2022 0x2026; } | while read -r c; do printf '%x ' "$c"; done)
+for px in 16 28; do
+	# shellcheck disable=SC2086
+	"$work/icon-font" "$TTF" "$px" "sprite_latin_$px" $latin > "$work/l$px.c"
+	with_licence "$work/l$px.c" > "src/font_latin_$px.c"
+done
+ls -l src/font_clock_*.c src/font_text_*.c src/font_latin_*.c

@@ -5895,6 +5895,9 @@ enum { SHOP_APPS, SHOP_INSTALLED, SHOP_TABS }; // (screensavers are in Apps, und
 #define SHOP_QR 150               // the QR code to an app's community, and the white margin a phone needs round it
 #define SHOP_QR_MARGIN 8
 #define SHOP_CARD_PAD 12          // round and between the icon and the button on the card at the top of an app's page
+// The Shop's text is LVGL's Montserrat, which has ASCII alone, and much of it comes from packages (names, who made them, descriptions), which may have accents: copies of its fonts that find those in ours (scripts/make-fonts.sh), keeping its line spacing. Made as the Shop's built.
+extern const lv_font_t sprite_latin_16, sprite_text_20, sprite_latin_28;
+static lv_font_t shop_font_16, shop_font_20, shop_font_28;
 static lv_obj_t *shop_tab_btn[SHOP_TABS], *shop_tab_icon[SHOP_TABS], *shop_panel[SHOP_TABS];
 static int shop_tab;
 static char shop_page_id[48];     // the app whose page is showing ("" for none)
@@ -5963,9 +5966,9 @@ static void shop_bullet(lv_obj_t *parent, const char *text) {
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(row, 12, 0);
 	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-	shop_text(row, LV_SYMBOL_BULLET, &lv_font_montserrat_20, C_DIM);
+	shop_text(row, LV_SYMBOL_BULLET, &shop_font_20, C_DIM);
 	lv_obj_set_width(lv_obj_get_child(row, 0), LV_SIZE_CONTENT);
-	lv_obj_set_flex_grow(shop_text(row, text, &lv_font_montserrat_20, C_TEXT), 1);
+	lv_obj_set_flex_grow(shop_text(row, text, &shop_font_20, C_TEXT), 1);
 }
 
 /* the job: asking the helper, then following its status until it's done */
@@ -6118,7 +6121,7 @@ static void shop_action(lv_obj_t *parent, struct shop_app *a) {
 		lv_obj_set_style_pad_row(box, 6, 0);
 		lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 		lv_obj_t *l = lv_label_create(box);
-		lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
+		lv_obj_set_style_text_font(l, &shop_font_16, 0);
 		lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
 		lv_obj_t *bar = lv_bar_create(box);
 		lv_obj_set_size(bar, LV_PCT(100), 8);
@@ -6168,12 +6171,12 @@ static void shop_row(lv_obj_t *panel, struct shop_app *a) {
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 4, 0);
 	lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE); // the row takes the touch
-	lv_obj_t *n = shop_text(col, a->name, &lv_font_montserrat_20, C_TEXT);
+	lv_obj_t *n = shop_text(col, a->name, &shop_font_20, C_TEXT);
 	lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
-	lv_obj_set_height(n, lv_font_get_line_height(&lv_font_montserrat_20));
-	lv_obj_t *s = shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &lv_font_montserrat_16, C_DIM);
+	lv_obj_set_height(n, lv_font_get_line_height(&shop_font_20));
+	lv_obj_t *s = shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &shop_font_16, C_DIM);
 	lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
-	lv_obj_set_height(s, lv_font_get_line_height(&lv_font_montserrat_16));
+	lv_obj_set_height(s, lv_font_get_line_height(&shop_font_16));
 	shop_action(r, a);
 }
 
@@ -6194,19 +6197,19 @@ static void shop_build_tab(int t) {
 	lv_obj_clean(p);
 	if (t != SHOP_INSTALLED && !shop_lists_here()) { // never fetched
 		if (shop_refreshing) {
-			shop_text(p, STR_SHOP_LOADING, &lv_font_montserrat_16, C_DIM);
+			shop_text(p, STR_SHOP_LOADING, &shop_font_16, C_DIM);
 		} else {
-			shop_text(p, STR_SHOP_NO_LIST, &lv_font_montserrat_20, C_WARN);
+			shop_text(p, STR_SHOP_NO_LIST, &shop_font_20, C_WARN);
 			button(button_row(p), STR_COMMON_TRY_AGAIN, BUTTON_MAIN, shop_retry_clicked, NULL);
 		}
 		return;
 	}
-	shop_text(p, t == SHOP_APPS ? STR_SHOP_FREE_NOTE : STR_SHOP_INSTALLED_NOTE, &lv_font_montserrat_16, C_DIM);
+	shop_text(p, t == SHOP_APPS ? STR_SHOP_FREE_NOTE : STR_SHOP_INSTALLED_NOTE, &shop_font_16, C_DIM);
 	if (t == SHOP_INSTALLED) {
 		int n = 0;
 		for (int i = 0; i < shop_count(); i++)
 			if (shop_get(i)->installed[0]) { shop_row(p, shop_get(i)); n++; }
-		if (!n) shop_text(p, STR_SHOP_NONE_INSTALLED, &lv_font_montserrat_20, C_TEXT);
+		if (!n) shop_text(p, STR_SHOP_NONE_INSTALLED, &shop_font_20, C_TEXT);
 		return;
 	}
 	// the apps, then the games, the services and the screensavers, each under a heading of their own (and the apps under one too, when there's more than one kind)
@@ -6214,13 +6217,13 @@ static void shop_build_tab(int t) {
 	for (int i = 0; i < shop_count(); i++)
 		if (shop_get(i)->listed) n[shop_kind(shop_get(i))]++;
 	for (int k = 0; k < SHOP_KINDS; k++) kinds += n[k] > 0;
-	if (!kinds) { shop_text(p, STR_SHOP_NONE_APPS, &lv_font_montserrat_20, C_TEXT); return; }
+	if (!kinds) { shop_text(p, STR_SHOP_NONE_APPS, &shop_font_20, C_TEXT); return; }
 	static const char *const heads[SHOP_KINDS] = { STR_SHOP_HEAD_APPS, STR_SHOP_HEAD_GAMES, STR_SHOP_HEAD_SERVICES, STR_SHOP_HEAD_SCREENSAVERS };
 	static const char *const notes[SHOP_KINDS] = { NULL, NULL, STR_SHOP_SERVICES_NOTE, STR_SHOP_SAVERS_NOTE };
 	for (int k = 0; k < SHOP_KINDS; k++) {
 		if (!n[k]) continue;
 		if (kinds > 1) section(p, heads[k]);
-		if (notes[k]) shop_text(p, notes[k], &lv_font_montserrat_16, C_DIM);
+		if (notes[k]) shop_text(p, notes[k], &shop_font_16, C_DIM);
 		for (int i = 0; i < shop_count(); i++)
 			if (shop_get(i)->listed && shop_kind(shop_get(i)) == k) shop_row(p, shop_get(i));
 	}
@@ -6255,12 +6258,12 @@ static void shop_page_build(void) {
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 6, 0);
 	lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
-	shop_text(col, a->name, &lv_font_montserrat_28, C_TEXT);
-	shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &lv_font_montserrat_20, C_DIM);
+	shop_text(col, a->name, &shop_font_28, C_TEXT);
+	shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &shop_font_20, C_DIM);
 	if (a->author[0]) {
 		char by[160];
 		snprintf(by, sizeof by, STR_SHOP_BY, a->author);
-		shop_text(col, by, &lv_font_montserrat_16, C_DIM);
+		shop_text(col, by, &shop_font_16, C_DIM);
 	}
 	lv_obj_t *card = lv_obj_create(head);
 	lv_obj_remove_style_all(card);
@@ -6282,7 +6285,7 @@ static void shop_page_build(void) {
 	snprintf(para, sizeof para, "%s", a->description);
 	char *save = NULL;
 	for (char *p = strtok_r(para, "\n", &save); p; p = strtok_r(NULL, "\n", &save))
-		shop_text(shop_app_body, p, &lv_font_montserrat_20, C_TEXT);
+		shop_text(shop_app_body, p, &shop_font_20, C_TEXT);
 
 	// what it may reach, beyond the screen, a bullet point to each
 	section(shop_app_body, STR_SHOP_HEAD_USES);
@@ -6294,7 +6297,7 @@ static void shop_page_build(void) {
 	if (music) shop_bullet(shop_app_body, STR_SHOP_USES_MUSIC);
 	if (a->service && strstr(a->allow, "lowports")) shop_bullet(shop_app_body, STR_SHOP_USES_LOWPORTS);
 	if (a->service) shop_bullet(shop_app_body, STR_SHOP_USES_BACKGROUND);
-	if (!net && !snd && !music) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &lv_font_montserrat_20, C_TEXT);
+	if (!net && !snd && !music) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &shop_font_20, C_TEXT);
 
 	// where to ask about it: its community, else its source, as a QR code to scan (there's no browser here)
 	section(shop_app_body, STR_SHOP_HEAD_HELP);
@@ -6302,7 +6305,7 @@ static void shop_page_build(void) {
 	char note[400];
 	snprintf(note, sizeof note, url[0] ? STR_SHOP_HELP_NOTE : STR_SHOP_HELP_NOWHERE, a->name);
 	if (!url[0]) {
-		shop_text(shop_app_body, note, &lv_font_montserrat_20, C_TEXT);
+		shop_text(shop_app_body, note, &shop_font_20, C_TEXT);
 	} else {
 		lv_obj_t *hr = lv_obj_create(shop_app_body);
 		lv_obj_remove_style_all(hr);
@@ -6325,8 +6328,8 @@ static void shop_page_build(void) {
 		lv_obj_set_flex_flow(hc, LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_style_pad_row(hc, 12, 0);
 		lv_obj_remove_flag(hc, LV_OBJ_FLAG_SCROLLABLE);
-		shop_text(hc, note, &lv_font_montserrat_20, C_TEXT);
-		shop_text(hc, url, &lv_font_montserrat_16, C_DIM);
+		shop_text(hc, note, &shop_font_20, C_TEXT);
+		shop_text(hc, url, &shop_font_16, C_DIM);
 	}
 
 	// the details
@@ -6435,6 +6438,12 @@ static lv_obj_t *rail_new(lv_obj_t *page) {
 }
 
 static void build_shop(lv_obj_t *scr) {
+	shop_font_16 = lv_font_montserrat_16;
+	shop_font_16.fallback = &sprite_latin_16;
+	shop_font_20 = lv_font_montserrat_20;
+	shop_font_20.fallback = &sprite_text_20;
+	shop_font_28 = lv_font_montserrat_28;
+	shop_font_28.fallback = &sprite_latin_28;
 	page_shop = lv_obj_create(scr);
 	lv_obj_remove_style_all(page_shop);
 	lv_obj_set_size(page_shop, SPRITE_W, SPRITE_H - BAR_H);

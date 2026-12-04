@@ -17,8 +17,8 @@ Built into sprite:
   The TRMNL glyph (TRMNL Holdings LLC, https://trmnl.com/brand): the TRMNL app's tile icon,
     in the same font, used with TRMNL's permission. TRMNL is their trademark.
   Montserrat Medium (SIL Open Font License 1.1), Copyright 2011 The Montserrat Project
-    Authors, https://github.com/JulietaUla/Montserrat: the screensaver clock's big text, as
-    fonts made by scripts/make-fonts.sh
+    Authors, https://github.com/JulietaUla/Montserrat: the screensaver clock's big text, and
+    Now Playing's and the Shop's accented letters, as fonts made by scripts/make-fonts.sh
   In LVGL's built-in fonts, which Sprite's text and symbols are drawn in:
     Montserrat (SIL Open Font License 1.1), Copyright 2011 The Montserrat Project Authors,
     https://github.com/JulietaUla/Montserrat
