@@ -84,6 +84,20 @@ _Static_assert(GRID_PAD_TOP + ICON_TOP == CONTENT_TOP, "the grid's first icon is
 #define C_ACCENT 0x3d9be9
 #define C_WARN 0xf2b33d    // something to put right (and an app starting)
 
+// Text from packages (apps' names and options, and the Shop's descriptions) may have accents, which LVGL's Montserrat, ASCII alone, hasn't: copies of its fonts that find them in ours (scripts/make-fonts.sh), keeping its line spacing. Made as the shell starts.
+extern const lv_font_t sprite_text_14, sprite_latin_16, sprite_text_20, sprite_latin_28;
+static lv_font_t pkg_font_14, pkg_font_16, pkg_font_20, pkg_font_28;
+static void pkg_fonts_init(void) {
+	pkg_font_14 = lv_font_montserrat_14;
+	pkg_font_14.fallback = &sprite_text_14;
+	pkg_font_16 = lv_font_montserrat_16;
+	pkg_font_16.fallback = &sprite_latin_16;
+	pkg_font_20 = lv_font_montserrat_20;
+	pkg_font_20.fallback = &sprite_text_20;
+	pkg_font_28 = lv_font_montserrat_28;
+	pkg_font_28.fallback = &sprite_latin_28;
+}
+
 static lv_display_t *disp;
 static lv_indev_t *indev;
 static int ptr_x, ptr_y;
@@ -1419,15 +1433,14 @@ static void sheet_startup(lv_event_t *e) {
 	shell_apps_changed();
 }
 
-static void open_sheet(struct sprite_app *a) {
-	if (a->builtin || sheet) return;
-	sheet_app = a;
-	lv_obj_t *card = dialog_open(NULL, a->name, NULL, true);
-	sheet = dialog_backdrop;
-	lv_obj_add_event_cb(sheet, sheet_gone, LV_EVENT_DELETE, NULL);
-	dialog_button(card, LV_SYMBOL_PLAY "  " STR_APP_OPEN, BUTTON_MAIN, sheet_open, NULL);
-	if (a->pid || a->pending) dialog_button(card, LV_SYMBOL_CLOSE "  " STR_APP_CLOSE, BUTTON_DANGER, sheet_close_app, NULL);
+static void sheet_option(lv_event_t *e) {
+	apps_set_option(sheet_app, (int)(intptr_t)lv_event_get_user_data(e), lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	shell_apps_changed();
+}
 
+// A switch on the sheet: its name, a note under it, and the switch at the right. The app's own come from its package, so they may have accents (pkg_font).
+#define SHEET_TEXT_W 300
+static void sheet_switch(lv_obj_t *card, const char *label, const char *note, bool on, lv_event_cb_t cb, void *data) {
 	lv_obj_t *srow = lv_obj_create(card);
 	lv_obj_remove_style_all(srow);
 	lv_obj_set_size(srow, LV_PCT(100), LV_SIZE_CONTENT);
@@ -1435,22 +1448,42 @@ static void open_sheet(struct sprite_app *a) {
 	lv_obj_set_flex_align(srow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_t *text = lv_obj_create(srow);
 	lv_obj_remove_style_all(text);
-	lv_obj_set_size(text, 300, LV_SIZE_CONTENT);
+	lv_obj_set_size(text, SHEET_TEXT_W, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(text, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(text, HINT_GAP, 0);
 	lv_obj_t *l1 = lv_label_create(text);
-	lv_label_set_text(l1, STR_APP_OPEN_AT_STARTUP);
+	lv_label_set_text(l1, label);
+	lv_label_set_long_mode(l1, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l1, SHEET_TEXT_W);
+	lv_obj_set_style_text_font(l1, &pkg_font_20, 0);
 	lv_obj_set_style_text_color(l1, lv_color_hex(C_TEXT), 0);
-	lv_obj_t *l2 = lv_label_create(text);
-	lv_label_set_text(l2, STR_APP_OPEN_AT_STARTUP_NOTE);
-	lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(l2, 300);
-	lv_obj_set_style_text_font(l2, &lv_font_montserrat_14, 0);
-	lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
+	if (note && note[0]) {
+		lv_obj_t *l2 = lv_label_create(text);
+		lv_label_set_text(l2, note);
+		lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
+		lv_obj_set_width(l2, SHEET_TEXT_W);
+		lv_obj_set_style_text_font(l2, &pkg_font_14, 0);
+		lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
+	}
 	lv_obj_t *sw = lv_switch_create(srow);
 	lv_obj_set_size(sw, 72, 38);
-	if (apps_autostart() == a) lv_obj_add_state(sw, LV_STATE_CHECKED);
-	lv_obj_add_event_cb(sw, sheet_startup, LV_EVENT_VALUE_CHANGED, NULL);
+	if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+	lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, data);
+}
+
+// An app's sheet: its name, open at startup and its own switches, then Open (and Close, while it runs) at the bottom, as a dialog's buttons are
+static void open_sheet(struct sprite_app *a) {
+	if (a->builtin || sheet) return;
+	sheet_app = a;
+	lv_obj_t *card = dialog_open(NULL, a->name, NULL, true);
+	lv_obj_set_style_text_font(lv_obj_get_child(card, 0), &pkg_font_28, 0); // its title, the app's name
+	sheet = dialog_backdrop;
+	lv_obj_add_event_cb(sheet, sheet_gone, LV_EVENT_DELETE, NULL);
+	sheet_switch(card, STR_APP_OPEN_AT_STARTUP, STR_APP_OPEN_AT_STARTUP_NOTE, apps_autostart() == a, sheet_startup, NULL);
+	for (int i = 0; i < a->n_options; i++)
+		sheet_switch(card, a->options[i].label, a->options[i].note, apps_option(a, i), sheet_option, (void *)(intptr_t)i);
+	dialog_button(card, LV_SYMBOL_PLAY "  " STR_APP_OPEN, BUTTON_MAIN, sheet_open, NULL);
+	if (a->pid || a->pending) dialog_button(card, LV_SYMBOL_CLOSE "  " STR_APP_CLOSE, BUTTON_DANGER, sheet_close_app, NULL);
 	sprite_lvgl_kick();
 }
 
@@ -5895,9 +5928,6 @@ enum { SHOP_APPS, SHOP_INSTALLED, SHOP_TABS }; // (screensavers are in Apps, und
 #define SHOP_QR 150               // the QR code to an app's community, and the white margin a phone needs round it
 #define SHOP_QR_MARGIN 8
 #define SHOP_CARD_PAD 12          // round and between the icon and the button on the card at the top of an app's page
-// The Shop's text is LVGL's Montserrat, which has ASCII alone, and much of it comes from packages (names, who made them, descriptions), which may have accents: copies of its fonts that find those in ours (scripts/make-fonts.sh), keeping its line spacing. Made as the Shop's built.
-extern const lv_font_t sprite_latin_16, sprite_text_20, sprite_latin_28;
-static lv_font_t shop_font_16, shop_font_20, shop_font_28;
 static lv_obj_t *shop_tab_btn[SHOP_TABS], *shop_tab_icon[SHOP_TABS], *shop_panel[SHOP_TABS];
 static int shop_tab;
 static char shop_page_id[48];     // the app whose page is showing ("" for none)
@@ -5966,9 +5996,9 @@ static void shop_bullet(lv_obj_t *parent, const char *text) {
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(row, 12, 0);
 	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-	shop_text(row, LV_SYMBOL_BULLET, &shop_font_20, C_DIM);
+	shop_text(row, LV_SYMBOL_BULLET, &pkg_font_20, C_DIM);
 	lv_obj_set_width(lv_obj_get_child(row, 0), LV_SIZE_CONTENT);
-	lv_obj_set_flex_grow(shop_text(row, text, &shop_font_20, C_TEXT), 1);
+	lv_obj_set_flex_grow(shop_text(row, text, &pkg_font_20, C_TEXT), 1);
 }
 
 /* the job: asking the helper, then following its status until it's done */
@@ -6121,7 +6151,7 @@ static void shop_action(lv_obj_t *parent, struct shop_app *a) {
 		lv_obj_set_style_pad_row(box, 6, 0);
 		lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 		lv_obj_t *l = lv_label_create(box);
-		lv_obj_set_style_text_font(l, &shop_font_16, 0);
+		lv_obj_set_style_text_font(l, &pkg_font_16, 0);
 		lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
 		lv_obj_t *bar = lv_bar_create(box);
 		lv_obj_set_size(bar, LV_PCT(100), 8);
@@ -6171,12 +6201,12 @@ static void shop_row(lv_obj_t *panel, struct shop_app *a) {
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 4, 0);
 	lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE); // the row takes the touch
-	lv_obj_t *n = shop_text(col, a->name, &shop_font_20, C_TEXT);
+	lv_obj_t *n = shop_text(col, a->name, &pkg_font_20, C_TEXT);
 	lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
-	lv_obj_set_height(n, lv_font_get_line_height(&shop_font_20));
-	lv_obj_t *s = shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &shop_font_16, C_DIM);
+	lv_obj_set_height(n, lv_font_get_line_height(&pkg_font_20));
+	lv_obj_t *s = shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &pkg_font_16, C_DIM);
 	lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
-	lv_obj_set_height(s, lv_font_get_line_height(&shop_font_16));
+	lv_obj_set_height(s, lv_font_get_line_height(&pkg_font_16));
 	shop_action(r, a);
 }
 
@@ -6197,19 +6227,19 @@ static void shop_build_tab(int t) {
 	lv_obj_clean(p);
 	if (t != SHOP_INSTALLED && !shop_lists_here()) { // never fetched
 		if (shop_refreshing) {
-			shop_text(p, STR_SHOP_LOADING, &shop_font_16, C_DIM);
+			shop_text(p, STR_SHOP_LOADING, &pkg_font_16, C_DIM);
 		} else {
-			shop_text(p, STR_SHOP_NO_LIST, &shop_font_20, C_WARN);
+			shop_text(p, STR_SHOP_NO_LIST, &pkg_font_20, C_WARN);
 			button(button_row(p), STR_COMMON_TRY_AGAIN, BUTTON_MAIN, shop_retry_clicked, NULL);
 		}
 		return;
 	}
-	shop_text(p, t == SHOP_APPS ? STR_SHOP_FREE_NOTE : STR_SHOP_INSTALLED_NOTE, &shop_font_16, C_DIM);
+	shop_text(p, t == SHOP_APPS ? STR_SHOP_FREE_NOTE : STR_SHOP_INSTALLED_NOTE, &pkg_font_16, C_DIM);
 	if (t == SHOP_INSTALLED) {
 		int n = 0;
 		for (int i = 0; i < shop_count(); i++)
 			if (shop_get(i)->installed[0]) { shop_row(p, shop_get(i)); n++; }
-		if (!n) shop_text(p, STR_SHOP_NONE_INSTALLED, &shop_font_20, C_TEXT);
+		if (!n) shop_text(p, STR_SHOP_NONE_INSTALLED, &pkg_font_20, C_TEXT);
 		return;
 	}
 	// the apps, then the games, the services and the screensavers, each under a heading of their own (and the apps under one too, when there's more than one kind)
@@ -6217,13 +6247,13 @@ static void shop_build_tab(int t) {
 	for (int i = 0; i < shop_count(); i++)
 		if (shop_get(i)->listed) n[shop_kind(shop_get(i))]++;
 	for (int k = 0; k < SHOP_KINDS; k++) kinds += n[k] > 0;
-	if (!kinds) { shop_text(p, STR_SHOP_NONE_APPS, &shop_font_20, C_TEXT); return; }
+	if (!kinds) { shop_text(p, STR_SHOP_NONE_APPS, &pkg_font_20, C_TEXT); return; }
 	static const char *const heads[SHOP_KINDS] = { STR_SHOP_HEAD_APPS, STR_SHOP_HEAD_GAMES, STR_SHOP_HEAD_SERVICES, STR_SHOP_HEAD_SCREENSAVERS };
 	static const char *const notes[SHOP_KINDS] = { NULL, NULL, STR_SHOP_SERVICES_NOTE, STR_SHOP_SAVERS_NOTE };
 	for (int k = 0; k < SHOP_KINDS; k++) {
 		if (!n[k]) continue;
 		if (kinds > 1) section(p, heads[k]);
-		if (notes[k]) shop_text(p, notes[k], &shop_font_16, C_DIM);
+		if (notes[k]) shop_text(p, notes[k], &pkg_font_16, C_DIM);
 		for (int i = 0; i < shop_count(); i++)
 			if (shop_get(i)->listed && shop_kind(shop_get(i)) == k) shop_row(p, shop_get(i));
 	}
@@ -6258,12 +6288,12 @@ static void shop_page_build(void) {
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 6, 0);
 	lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
-	shop_text(col, a->name, &shop_font_28, C_TEXT);
-	shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &shop_font_20, C_DIM);
+	shop_text(col, a->name, &pkg_font_28, C_TEXT);
+	shop_text(col, a->listed ? a->summary : STR_SHOP_BY_HAND, &pkg_font_20, C_DIM);
 	if (a->author[0]) {
 		char by[160];
 		snprintf(by, sizeof by, STR_SHOP_BY, a->author);
-		shop_text(col, by, &shop_font_16, C_DIM);
+		shop_text(col, by, &pkg_font_16, C_DIM);
 	}
 	lv_obj_t *card = lv_obj_create(head);
 	lv_obj_remove_style_all(card);
@@ -6285,7 +6315,7 @@ static void shop_page_build(void) {
 	snprintf(para, sizeof para, "%s", a->description);
 	char *save = NULL;
 	for (char *p = strtok_r(para, "\n", &save); p; p = strtok_r(NULL, "\n", &save))
-		shop_text(shop_app_body, p, &shop_font_20, C_TEXT);
+		shop_text(shop_app_body, p, &pkg_font_20, C_TEXT);
 
 	// what it may reach, beyond the screen, a bullet point to each
 	section(shop_app_body, STR_SHOP_HEAD_USES);
@@ -6297,7 +6327,7 @@ static void shop_page_build(void) {
 	if (music) shop_bullet(shop_app_body, STR_SHOP_USES_MUSIC);
 	if (a->service && strstr(a->allow, "lowports")) shop_bullet(shop_app_body, STR_SHOP_USES_LOWPORTS);
 	if (a->service) shop_bullet(shop_app_body, STR_SHOP_USES_BACKGROUND);
-	if (!net && !snd && !music) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &shop_font_20, C_TEXT);
+	if (!net && !snd && !music) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &pkg_font_20, C_TEXT);
 
 	// where to ask about it: its community, else its source, as a QR code to scan (there's no browser here)
 	section(shop_app_body, STR_SHOP_HEAD_HELP);
@@ -6305,7 +6335,7 @@ static void shop_page_build(void) {
 	char note[400];
 	snprintf(note, sizeof note, url[0] ? STR_SHOP_HELP_NOTE : STR_SHOP_HELP_NOWHERE, a->name);
 	if (!url[0]) {
-		shop_text(shop_app_body, note, &shop_font_20, C_TEXT);
+		shop_text(shop_app_body, note, &pkg_font_20, C_TEXT);
 	} else {
 		lv_obj_t *hr = lv_obj_create(shop_app_body);
 		lv_obj_remove_style_all(hr);
@@ -6328,8 +6358,8 @@ static void shop_page_build(void) {
 		lv_obj_set_flex_flow(hc, LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_style_pad_row(hc, 12, 0);
 		lv_obj_remove_flag(hc, LV_OBJ_FLAG_SCROLLABLE);
-		shop_text(hc, note, &shop_font_20, C_TEXT);
-		shop_text(hc, url, &shop_font_16, C_DIM);
+		shop_text(hc, note, &pkg_font_20, C_TEXT);
+		shop_text(hc, url, &pkg_font_16, C_DIM);
 	}
 
 	// the details
@@ -6438,12 +6468,6 @@ static lv_obj_t *rail_new(lv_obj_t *page) {
 }
 
 static void build_shop(lv_obj_t *scr) {
-	shop_font_16 = lv_font_montserrat_16;
-	shop_font_16.fallback = &sprite_latin_16;
-	shop_font_20 = lv_font_montserrat_20;
-	shop_font_20.fallback = &sprite_text_20;
-	shop_font_28 = lv_font_montserrat_28;
-	shop_font_28.fallback = &sprite_latin_28;
 	page_shop = lv_obj_create(scr);
 	lv_obj_remove_style_all(page_shop);
 	lv_obj_set_size(page_shop, SPRITE_W, SPRITE_H - BAR_H);
@@ -6618,6 +6642,7 @@ void shell_init(void *pixels) {
 	lv_display_add_event_cb(disp, invalidated, LV_EVENT_INVALIDATE_AREA, NULL);
 	lv_display_add_event_cb(disp, refr_event, LV_EVENT_RENDER_START, NULL);
 	lv_display_add_event_cb(disp, refr_event, LV_EVENT_RENDER_READY, NULL);
+	pkg_fonts_init();
 	lv_theme_t *th = lv_theme_default_init(disp, lv_color_hex(C_ACCENT), lv_color_hex(0x45d483), true,
 					       &lv_font_montserrat_20);
 	theme = *th;

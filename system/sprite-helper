@@ -4,7 +4,7 @@
 ## sprite-helper v26.11.28 (22nd November 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
-##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds and nowplaying (yes or no), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK)
+##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds and nowplaying (yes or no), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option, on or off)
 ##    reboot                restart the OpenFrame
 ##    poweroff              switch it off
 ##    wifi-scan             look for Wi-Fi networks: wpa_cli's scan results, one network a line (bssid, frequency, signal dBm, flags, SSID, tab-separated, the SSID escaped as wpa_cli escapes it), then "ok"
@@ -44,7 +44,7 @@
 ##
 ##  Wi-Fi is set up the OpenFrame way (see of-netplan): settings/wifi.txt on the boot volume, editable from any computer, turned into a netplan configuration. Only name= and password= are changed here: a fixed address in the file stays as it is.
 ##
-##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It's bound to sprite.service, so it stops when sprite does.
+##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). Its manifest may give it switches of its own, which Sprite shows in its tile's sheet (option.<name>=<label>, up to two): each adds the arguments of its option.<name>.on= or .off= to exec=, as it's set in settings/interface.txt (app.<id>.<name>=on|off) or by its option.<name>.default=, off if it hasn't one. It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It's bound to sprite.service, so it stops when sprite does.
 ##
 ##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off (a file /var/lib/sprite-services/off/<id>, root's), and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else (an app, too) can't see /media at all. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
 
@@ -143,10 +143,12 @@ app_manifest() {
 	return 1
 }
 
-# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND and M_MEMORY. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
+# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND and M_MEMORY, and its options (option.<name>=<label>, see Apps above): M_OPTS, their names in order (those with a label, as sprite shows them, up to two), and each one's default, and arguments on and off, in M_OPT_DEFAULT, M_OPT_ON and M_OPT_OFF. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
+declare -A M_OPT_DEFAULT M_OPT_ON M_OPT_OFF
 app_read() {
-	local LINE K
-	M_EXEC="" M_BUILTIN="" M_DISPLAY="" M_ALLOW="" M_KIND="" M_MEMORY=""
+	local LINE K N
+	M_EXEC="" M_BUILTIN="" M_DISPLAY="" M_ALLOW="" M_KIND="" M_MEMORY="" M_OPTS=""
+	M_OPT_DEFAULT=() M_OPT_ON=() M_OPT_OFF=()
 	while IFS= read -r LINE || [ -n "$LINE" ]; do
 		LINE="${LINE%"${LINE##*[![:space:]]}"}"
 		[[ "$LINE" == \#* || "$LINE" != *=* ]] && continue
@@ -158,8 +160,41 @@ app_read() {
 			allow) M_ALLOW="${LINE#*=}" ;;
 			kind) M_KIND="${LINE#*=}" ;;
 			memory) M_MEMORY="${LINE#*=}" ;;
+			option.*)
+				N="${K#option.}"
+				case "$N" in
+					*.default) M_OPT_DEFAULT[${N%.default}]="${LINE#*=}" ;;
+					*.on) M_OPT_ON[${N%.on}]="${LINE#*=}" ;;
+					*.off) M_OPT_OFF[${N%.off}]="${LINE#*=}" ;;
+					*.*) ;; # its note, sprite's
+					*) [[ "$N" =~ ^[a-z0-9_]{1,23}$ && " $M_OPTS " != *" $N "* ]] && M_OPTS="${M_OPTS:+$M_OPTS }$N" ;;
+				esac
+				;;
 		esac
 	done < "$1"
+	read -ra K <<< "$M_OPTS"
+	M_OPTS="${K[*]:0:2}"
+}
+
+# The arguments app $1's options add to its exec= (app_read's first), each by its setting in interface.txt (app.<id>.<name>=on|off) or its default (off if it hasn't one): into M_ARGS, with a space before each
+app_option_args() {
+	local ID="$1" LINE N V
+	local -A SET=()
+	M_ARGS=""
+	[ -n "$M_OPTS" ] || return 0
+	if [ -r "$SETTINGS" ]; then
+		while IFS= read -r LINE || [ -n "$LINE" ]; do
+			LINE="${LINE%"${LINE##*[![:space:]]}"}"
+			[[ "$LINE" == "app.$ID."*=* ]] || continue
+			N="${LINE%%=*}"
+			SET[${N#"app.$ID."}]="${LINE#*=}"
+		done < "$SETTINGS"
+	fi
+	for N in $M_OPTS; do
+		V="${SET[$N]:-${M_OPT_DEFAULT[$N]:-off}}"
+		if [ "$V" = on ]; then V="${M_OPT_ON[$N]:-}"; else V="${M_OPT_OFF[$N]:-}"; fi
+		[ -z "$V" ] || M_ARGS+=" $V"
+	done
 }
 
 # Waits up to 5 s for an app's unit to finish stopping, so it can be started again.
@@ -237,6 +272,7 @@ app_start() {
 	[ -n "$M_EXEC" ] || answer "error: $ID has nothing to run"
 	[ -z "$M_BUILTIN" ] || answer "error: $ID is part of Sprite"
 	[ "$M_KIND" != service ] || answer "error: $ID is a service"
+	app_option_args "$ID"
 	UNIT="sprite-app-$ID.service"
 	sandbox_props "$ID" "$UNIT"
 	P+=(
@@ -255,13 +291,13 @@ app_start() {
 	fi
 	# (exec=, a command and its arguments, is run by sh, which hands over to it with exec: the app is the unit's main process, with no shell left waiting above it, holding what the unit gives, lowports included)
 	# Straight to systemd-run, which refuses if the unit is still there: only then is it worth asking systemd (about 0.1 s a time) whether it's running or stopping.
-	if ! systemd-run "${P[@]}" /bin/sh -c "exec $M_EXEC" >/dev/null 2>&1; then
+	if ! systemd-run "${P[@]}" /bin/sh -c "exec $M_EXEC$M_ARGS" >/dev/null 2>&1; then
 		app_settle "$ID" || answer "error: $ID is still stopping"
 		if [ "$(systemctl show -P ActiveState "$UNIT")" = active ] && PID=$(app_pid "$ID"); then
 			echo "pid $PID"
 			answer ok
 		fi
-		systemd-run "${P[@]}" /bin/sh -c "exec $M_EXEC" >/dev/null 2>&1 || answer "error: $ID didn't start"
+		systemd-run "${P[@]}" /bin/sh -c "exec $M_EXEC$M_ARGS" >/dev/null 2>&1 || answer "error: $ID didn't start"
 	fi
 	PID=$(app_pid "$ID") || answer "error: $ID ended as it started"
 	echo "pid $PID"
@@ -486,6 +522,13 @@ case "$CMD" in
 			warmth|greys) RE='^(-?([0-9]|[1-4][0-9]|50))?$' ;; # warmer (to 50) or cooler (to -50) than the panel's own
 			sleep|screensaver) RE='^(0|1|2|5|10|15|30|60)?$' ;;
 			saver) RE='^([A-Za-z0-9_][A-Za-z0-9_.-]{0,47})?$' ;; # an app's id (app-start's rule)
+			app.*) # an app's option: app.<id>.<name>, on or off (empty for its default)
+				[[ "$KEY" =~ ^app\.[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}\.[a-z0-9_]{1,23}$ ]] || answer "error: unknown setting"
+				# and one its manifest has (an id may have dots, but a name hasn't)
+				ID="${KEY#app.}" N="${KEY##*.}"
+				ID="${ID%.*}"
+				M=$(app_manifest "$ID") && app_read "$M" && [[ " $M_OPTS " == *" $N "* ]] || answer "error: unknown setting"
+				RE='^(on|off)?$' ;;
 			*) answer "error: unknown setting" ;;
 		esac
 		[[ "$VAL" =~ $RE ]] || answer "error: bad value for $KEY"
@@ -501,7 +544,7 @@ case "$CMD" in
 		elif [ -f "$TEMPLATE" ]; then
 			cp "$TEMPLATE" "$NEW"
 		fi
-		if grep -q "^$KEY=" "$NEW"; then
+		if awk -v k="$KEY" 'index($0, k "=") == 1 { f = 1 } END { exit !f }' "$NEW"; then
 			awk -v k="$KEY" -v v="$VAL" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW"
 		else
 			echo "$KEY=$VAL" >> "$NEW"

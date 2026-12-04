@@ -38,3 +38,5 @@ sleep=0
 
 # The keyboard's layout, for a keyboard plugged into the OpenFrame: us, ie (Irish), de, fr, es, it, nl, pt, se, no, dk, fi, ch (Swiss) or be (Belgian); empty for UK. Settings on the screen changes this too.
 keyboard=
+
+# Apps' own switches, set by holding an app's tile on the screen (HamClock's Allow remote control, say), one line each: app.<id>.<name>=on or off, <id> being the name of the app's file in /usr/share/sprite/apps without .app, and <name> the switch's, from its option.<name>= line there. Without a line, a switch is as the app has it to begin with.

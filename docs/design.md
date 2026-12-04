@@ -251,10 +251,11 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
 
 - **A card** (`#1c242c`) centred on the screen dimmed to 40%, with 24 px padding and 18 px
   between its parts: a **title** (28 px), **text** (20 px, dimmed, wrapping inside the card;
-  never one long line), anything particular to it (the sheet's startup switch), then **a row
-  of buttons**.
-- **Buttons are the ordinary ones,** left-aligned, the main action first (Open, Save,
-  Restart). The card is 460 px wide, or as wide as its buttons need.
+  never one long line), anything particular to it (the sheet's switches: open at startup,
+  then the app's own), then **a row of buttons**.
+- **Buttons are the ordinary ones,** at the right, the main action in the bottom right corner
+  (Open, Save, Restart) and Cancel at the left of the row. The card is 460 px wide, or as
+  wide as its buttons need.
 - **A tap outside the card closes a dialog that only asks** (the sheet, the power questions),
   as Cancel would. One that needs an answer (the calibration result) waits for a button.
 - Text says what happened or will happen in a sentence or two. Titles are short: the app's

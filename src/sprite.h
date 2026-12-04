@@ -56,6 +56,7 @@
 
 struct sprite_view;
 
+#define APP_OPTIONS 2 // an app's own switches, at most (two, with notes of 120 characters, and open at startup, fill the sheet)
 struct sprite_app {
 	char id[64];
 	char name[64];
@@ -73,6 +74,13 @@ struct sprite_app {
 	bool saver_too;     // an app that can be the screensaver as well (manifest: screensaver=yes): a tile, and a choice in Display
 	bool service;       // a service (manifest: kind=service): no tile, runs in the background, started by the helper (not sprite), switched on and off in Settings, Services
 	int web;            // a service's own web page, on this port (manifest: web=9000), shown in Services as an address and a QR code; 0 if none
+	struct sprite_app_option { // switches of its own in its tile's sheet (manifest: option.<name>=<label>, with .note= and .default=on|off; the helper adds .on= or .off='s arguments to exec=), as set in settings/interface.txt (app.<id>.<name>=on|off), or their defaults
+		char name[24];
+		char label[64];  // (40 characters, some perhaps of two bytes)
+		char note[256];   // (120)
+		bool on_default;
+	} options[APP_OPTIONS];
+	int n_options;
 	pid_t pid;          // launched process, 0 when not running
 	int pidfd;          // a sandboxed app's main process, watched for its exit (-1 if not)
 	struct wl_event_source *exit_src;
@@ -96,6 +104,8 @@ struct sprite_app *apps_get(int i);
 struct sprite_app *apps_for_pid(pid_t pid);  // the app a process belongs to (its unit, or parents)
 bool apps_sandboxed(void);                    // apps start through the helper, in sandboxes
 void apps_launch(struct sprite_app *app);
+bool apps_option(const struct sprite_app *app, int i); // its option i, on or off
+void apps_set_option(struct sprite_app *app, int i, bool on); // saved, and the app restarted behind what's showing if it's running
 bool apps_reap(void);                         // collect exited apps; true if any app changed
 void apps_set_env(const char *wayland_display, const char *x_display);
 void apps_x11_ready(bool ready);              // the X keeper has (or no longer has) opened X to apps

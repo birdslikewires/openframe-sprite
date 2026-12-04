@@ -12,7 +12,7 @@ The ground rules for how it looks, feels and performs are in [docs/design.md](do
 
 - **Home screen:** tap a tile to open its app. A green dot means the app is running in the background, and tapping it brings it back as it was. An amber dot means the app is still starting.
 - **Going home:** while an app shows, a small pill sits at the bottom centre of the screen. Touch it, or swipe up from it, to go home. With a USB keyboard, Alt+Esc also goes home, and Ctrl+Alt+Backspace quits sprite.
-- **Long press on a tile** lifts it. Keep holding it still for half a second more, or let go without moving, and a sheet opens with Open, Close (when the app is running) and **Open at startup**. Close asks the app's window to close, then stops its sandbox 2 s later if it's still running.
+- **Long press on a tile** lifts it. Keep holding it still for half a second more, or let go without moving, and a sheet opens with **Open at startup**, any switches of the app's own (HamClock's Allow remote control, say), then Open and Close (when the app is running). An app's switches come from its manifest (`option.<name>=`, see openframe-apps' apps/README.md), and each adds arguments to what the helper runs; changing one while the app runs starts it again, behind what's showing. Close asks the app's window to close, then stops its sandbox 2 s later if it's still running.
 - **Arranging:** a lifted tile follows the finger, and dropping it on a cell puts it there, swapping it with any app already in it. Held at either side, it turns the page; while a tile is up there's an empty page after the last, so apps can go on up to three pages, with gaps where you leave them. The layout is kept in `/var/lib/sprite/layout`; new apps take the first free cells.
 - **The startup app** (one at most, with a blue ring round its icon) opens when Sprite starts, and reopens 2 s after it closes or crashes, unless it was closed from the sheet. After three exits within a minute it stops reopening and says so. It's `startup=` in the settings file (see Settings below).
 - **The Shop,** a tile of its own, is where apps, games and screensavers come from, all of them free, from apps.openbeak.net ([openframe-apps](https://github.com/birdslikewires/openframe-apps)). Apps lists what it offers, with games, services and screensavers each under a heading of their own, and Installed what's been installed, each with Get, Open, Update or (a screensaver) Choose, and a page of its own: what it is, what it can use (the network, sound, the microphone), a QR code to where its community answers questions, as OpenBeak doesn't support the apps itself, and its version, size, licence and source, with Remove once it's installed. The helper installs and removes them (its `shop-*` requests), with progress as it goes, and a tile appears or goes as soon as it's done. The plan, and what's built of it, is [docs/shop.md](docs/shop.md).
@@ -125,7 +125,9 @@ calibration=1.013455,-0.001630,-5.9928,-0.002758,1.047415,-8.2094
 
 `calibration=` comes from Settings > Calibrate touch: nine crosses, tapped in turn, and an affine fit of where the taps landed (x' = a x + b y + c, y' = d x + e y + f). Sprite applies it to all touch input, for apps as well as the shell, on top of the kernel's calibration (`spike/touch/`). An empty value means none. HamClock's keyboard needed it: each key types a different character in its top and bottom halves, 22 px each.
 
-Setting "Open at startup" on the touchscreen writes the same file through the helper, which makes `/boot` writable with `bootrw` just while it replaces the file with a synced copy. `deploy.sh` puts a copy there if there isn't one. When a startup app is set, Sprite keeps the screen black until the app's window appears, rather than showing the home screen first.
+An app's own switches are there too, as `app.<id>.<name>=on` or `off`, once they've been changed from its sheet (`app.hamclock.remote=off`, say).
+
+Setting "Open at startup" on the touchscreen, or an app's switch, writes the same file through the helper, which makes `/boot` writable with `bootrw` just while it replaces the file with a synced copy. `deploy.sh` puts a copy there if there isn't one. When a startup app is set, Sprite keeps the screen black until the app's window appears, rather than showing the home screen first.
 
 ### Wi-Fi
 
@@ -138,7 +140,7 @@ Looking for networks uses `wpa_cli scan_results`: from netplan's wpa_supplicant 
 - Starting faster: 2.4 s pass between systemd starting Sprite and Sprite running, cold
 - Letting apps change the home pill while they run (a small Wayland protocol), and screen blanking
 - Sound and time zone in Settings
-- The Shop's donations page, and options an app can have set from its tile's sheet (see [docs/shop.md](docs/shop.md))
+- The Shop's donations page (see [docs/shop.md](docs/shop.md))
 - A CPU cap on apps in the background (`CPUQuota=`, which the kernel can do now)
 
 ## Licence

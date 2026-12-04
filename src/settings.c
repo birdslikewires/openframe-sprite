@@ -12,9 +12,9 @@
 
 #define SETTINGS_FILE "/boot/settings/interface.txt"
 #define OLD_SETTINGS_FILE "/boot/settings/sprite.txt"
-#define MAX_SETTINGS 16
+#define MAX_SETTINGS 48 // a dozen of its own, and apps' options (app.<id>.<name>)
 
-static struct { char key[32], value[160]; } settings[MAX_SETTINGS];
+static struct { char key[96], value[160]; } settings[MAX_SETTINGS];
 static int n_settings;
 
 void settings_load(void) {
@@ -22,13 +22,13 @@ void settings_load(void) {
 	FILE *f = fopen(path, "r");
 	if (!f && !getenv("SPRITE_SETTINGS")) f = fopen(OLD_SETTINGS_FILE, "r");
 	if (!f) return;
-	char line[256];
+	char line[320];
 	while (fgets(line, sizeof line, f) && n_settings < MAX_SETTINGS) {
 		line[strcspn(line, "\r\n")] = 0;
 		char *eq = strchr(line, '=');
 		if (line[0] == '#' || !eq) continue;
 		*eq = 0;
-		snprintf(settings[n_settings].key, sizeof settings[0].key, "%.31s", line);
+		snprintf(settings[n_settings].key, sizeof settings[0].key, "%.95s", line);
 		snprintf(settings[n_settings].value, sizeof settings[0].value, "%.159s", eq + 1);
 		n_settings++;
 	}
@@ -50,7 +50,7 @@ void settings_set(const char *key, const char *value) {
 		snprintf(settings[n_settings++].key, sizeof settings[0].key, "%s", key);
 	}
 	snprintf(settings[i].value, sizeof settings[0].value, "%s", value ? value : "");
-	char line[224];
+	char line[288];
 	snprintf(line, sizeof line, "set %s %s", key, value ? value : "");
 	sysinfo_helper(line);
 }

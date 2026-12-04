@@ -17,6 +17,11 @@
 //   kind=service         (a service: no tile; it runs in the background, started by the helper at boot, and is switched on and off in Settings, Services)
 //   web=9000             (a service's own web page, on this port: Services shows its address, and a QR code to it)
 //   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, and lowports for a service; read by the helper)
+//   option.remote=Allow remote control   (a switch of the app's own in its tile's sheet, up to two, in the order they come, with:
+//   option.remote.note=Anyone on your network can control it.   (a line or two under it)
+//   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)
+//   option.remote.off=-e -1                    (arguments the helper adds to exec= while it's off, or .on= while it's on)
+//                        set in settings/interface.txt as app.<id>.<name>=on|off)
 // Comments go on lines of their own.
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -81,6 +86,25 @@ static bool is_manifest(const char *name) {
 	return len >= 5 && len - 4 < sizeof apps[0].id && !strcmp(name + len - 4, ".app") && name[0] != '.';
 }
 
+// option.<name>=<label>, and its .note= and .default= (its .on= and .off= are the helper's): name is k, past "option."
+static void manifest_option(struct sprite_app *a, const char *k, const char *v) {
+	const char *dot = strchr(k, '.');
+	size_t n = dot ? (size_t)(dot - k) : strlen(k);
+	if (n == 0 || n >= sizeof a->options[0].name || strspn(k, "abcdefghijklmnopqrstuvwxyz0123456789_") != n) return;
+	int i;
+	for (i = 0; i < a->n_options; i++)
+		if (strlen(a->options[i].name) == n && !strncmp(a->options[i].name, k, n)) break;
+	if (i == a->n_options) {
+		if (i == APP_OPTIONS) return;
+		snprintf(a->options[i].name, sizeof a->options[i].name, "%.*s", (int)n, k);
+		a->n_options++;
+	}
+	struct sprite_app_option *o = &a->options[i];
+	if (!dot) snprintf(o->label, sizeof o->label, "%s", v);
+	else if (!strcmp(dot, ".note")) snprintf(o->note, sizeof o->note, "%s", v);
+	else if (!strcmp(dot, ".default")) o->on_default = !strcmp(v, "on");
+}
+
 // A manifest, read into a (its id from the file's name). False if it can't be read or has nothing to run.
 static bool read_manifest(const char *dir, const char *file, struct sprite_app *a) {
 	char path[512];
@@ -109,11 +133,17 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 		else if (!strcmp(k, "kind")) { a->saver = !strcmp(v, "screensaver"); a->service = !strcmp(v, "service"); }
 		else if (!strcmp(k, "screensaver")) a->saver_too = !strcmp(v, "yes");
 		else if (!strcmp(k, "web")) a->web = atoi(v) > 0 && atoi(v) < 65536 ? atoi(v) : 0;
+		else if (!strncmp(k, "option.", 7)) manifest_option(a, k + 7, v);
 		else if (!strcmp(k, "handle"))
 			a->handle = !strcmp(v, "hidden") ? 0.0f : !strcmp(v, "faint") ? SPRITE_HANDLE_FAINT : SPRITE_HANDLE_NORMAL;
 	}
 	fclose(f);
 	if (!a->name[0]) memcpy(a->name, a->id, sizeof a->name < sizeof a->id ? sizeof a->name : sizeof a->id);
+	int n = 0; // an option with no label (only its arguments, say) isn't one
+	for (int i = 0; i < a->n_options; i++)
+		if (a->options[i].label[0]) a->options[n++] = a->options[i];
+	for (int i = n; i < APP_OPTIONS; i++) memset(&a->options[i], 0, sizeof a->options[i]); // (compared as a whole by apps_rescan)
+	a->n_options = a->saver || a->service ? 0 : n; // (a sheet is a tile's)
 	if (!a->exec[0]) { wlr_log(WLR_ERROR, "%s: no exec", path); return false; }
 	return true;
 }
@@ -220,7 +250,8 @@ void apps_rescan(void) {
 			// what the manifest says, leaving what's running as it is
 			bool differs = a->gone || strcmp(a->name, m.name) || strcmp(a->exec, m.exec) || strcmp(a->icon, m.icon) ||
 				a->color != m.color || a->builtin != m.builtin || a->x11 != m.x11 || a->bar != m.bar ||
-				a->saver != m.saver || a->saver_too != m.saver_too || a->service != m.service || a->web != m.web || a->handle != m.handle;
+				a->saver != m.saver || a->saver_too != m.saver_too || a->service != m.service || a->web != m.web || a->handle != m.handle ||
+				a->n_options != m.n_options || memcmp(a->options, m.options, sizeof a->options);
 			if (!differs) continue;
 			if (a->gone) wlr_log(WLR_INFO, "app %s (%s) is back", m.id, m.name);
 			memcpy(a->name, m.name, sizeof a->name);
@@ -235,6 +266,8 @@ void apps_rescan(void) {
 			a->service = m.service;
 			a->web = m.web;
 			a->handle = m.handle;
+			memcpy(a->options, m.options, sizeof a->options);
+			a->n_options = m.n_options;
 			a->gone = false;
 			changed = true;
 		}
@@ -466,6 +499,27 @@ struct sprite_app *apps_autostart(void) {
 	return NULL;
 }
 
+static void option_key(const struct sprite_app *a, int i, char *key, size_t n) {
+	snprintf(key, n, "app.%s.%s", a->id, a->options[i].name);
+}
+
+bool apps_option(const struct sprite_app *a, int i) {
+	if (i < 0 || i >= a->n_options) return false;
+	char key[96];
+	option_key(a, i, key, sizeof key);
+	const char *v = settings_get(key);
+	return v ? !strcmp(v, "on") : a->options[i].on_default;
+}
+
+void apps_set_option(struct sprite_app *a, int i, bool on) {
+	if (i < 0 || i >= a->n_options) return;
+	char key[96];
+	option_key(a, i, key, sizeof key);
+	settings_set(key, on ? "on" : "off");
+	wlr_log(WLR_INFO, "%s: %s %s", a->name, a->options[i].label, on ? "on" : "off");
+	if (a->pid > 0) apps_restart(a, true); // the helper gives it its arguments as it starts
+}
+
 void apps_set_autostart(struct sprite_app *app, bool on) {
 	if (on) snprintf(autostart_id, sizeof autostart_id, "%s", app->id);
 	else if (!strcmp(autostart_id, app->id)) autostart_id[0] = 0;
@@ -554,10 +608,10 @@ static void exited(struct sprite_app *a) {
 	wl_event_source_timer_update(a->restart_timer, 2000);
 }
 
-// Closes app a and opens it again as soon as it's gone: for one playing when the sound output changes, which goes on the old way until it opens its sound again. Behind: its window comes back behind what's showing (Settings, where the output was changed), not in front.
+// Closes app a and opens it again as soon as it's gone: for one playing when the sound output changes, which goes on the old way until it opens its sound again, and one whose options change, which it's given as it starts. Behind: its window comes back behind what's showing (Settings, where the output was changed), not in front.
 void apps_restart(struct sprite_app *a, bool behind) {
 	if (a->builtin || a->pid <= 0 || a->reopening) return;
-	wlr_log(WLR_INFO, "restarting %s (the sound output changed)", a->name);
+	wlr_log(WLR_INFO, "restarting %s", a->name);
 	a->reopening = true;
 	a->reopen_behind = behind;
 	apps_close(a);
