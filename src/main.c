@@ -277,10 +277,15 @@ static void saver_told(char *reply, void *ctx) {
 	if (strcmp(helper_reply_status(reply), "ok")) wlr_log(WLR_ERROR, "%s wasn't told it's the screensaver: %s", a->name, helper_reply_status(reply));
 	if (S.saver == a) fade_lift(150);
 }
+// and its answer to being told it's over (SIGUSR2): nothing to do but say if it wasn't
+static void saver_untold(char *reply, void *ctx) {
+	struct sprite_app *a = ctx;
+	if (strcmp(helper_reply_status(reply), "ok")) wlr_log(WLR_ERROR, "%s wasn't told the screensaver's over: %s", a->name, helper_reply_status(reply));
+}
 static void saver_tell(struct sprite_app *a, bool on) {
 	char req[96];
 	snprintf(req, sizeof req, "app-saver %.63s %s\n", a->id, on ? "on" : "off");
-	helper_request(req, on ? saver_told : NULL, a);
+	helper_request(req, on ? saver_told : saver_untold, a); // (never NULL: helper_request always calls it)
 }
 
 // A screensaver app runs over the flip clock, which covers the screen while it starts (and
@@ -1508,6 +1513,14 @@ static int on_screen_shot(int sig, void *data) {
 	struct screen_shot ss = { calloc(SPRITE_W * SPRITE_H, 4), calloc(SPRITE_W * SPRITE_H, 4) };
 	if (!ss.px || !ss.tmp) { free(ss.px); free(ss.tmp); return 0; }
 	wlr_scene_node_for_each_buffer(&S.scene->tree.node, screen_blend, &ss);
+	if (S.fade && S.fade->node.enabled) { // the screensaver's black, over everything but the splash (not a buffer)
+		float a = S.fade->color[3];
+		for (int i = 0; i < SPRITE_W * SPRITE_H; i++) {
+			uint32_t p = ss.px[i], o = 0;
+			for (int c = 0; c < 24; c += 8) o |= (uint32_t)(((p >> c) & 0xff) * (1 - a) + 0.5f) << c;
+			ss.px[i] = o;
+		}
+	}
 	char path[256];
 	snprintf(path, sizeof path, "%s/sprite-screen.ppm", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp");
 	FILE *f = fopen(path, "wb");
