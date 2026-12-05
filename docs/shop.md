@@ -131,7 +131,7 @@ allow=
 - It has **no tile** on the home screen; it's listed under Display in Settings instead, where "Screensaver" becomes a choice: Flip clock, each installed one, or None (with "Screensaver after" as now).
 - When it's due, Sprite starts it full screen with the home pill hidden, and stops it (`app-stop`) at the first touch or key, which goes no further, exactly as the flip clock.
 - If it fails to start or quits by itself, the flip clock shows instead.
-- It gets the sandbox like any app; a screensaver showing photos would have `allow=` nothing and read them from a directory the helper binds in read-only (a later `allow=photos`).
+- It gets the sandbox like any app. A screensaver showing the owner's photos asks for `allow=media`, which gives it `/media/internal` (as the Photos app has it).
 
 This part needs nothing from the repository, so it can be built and tried first with a manifest in `/usr/local/share/sprite/apps`.
 

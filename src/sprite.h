@@ -72,6 +72,8 @@ struct sprite_app {
 	bool bar;           // the status bar stays above its window (manifest: bar=yes); else full screen
 	bool saver;         // a screensaver (manifest: kind=screensaver): no tile, chosen in Display
 	bool saver_too;     // an app that can be the screensaver as well (manifest: screensaver=yes): a tile, and a choice in Display
+	bool saver_told;    // and one that shows something else as the screensaver (manifest: screensaver.args=): started so (the helper adds the arguments), or, already running, told it's become it and stopped being it (the helper's app-saver: SIGUSR1, SIGUSR2)
+	bool as_saver;      // its next start is as the screensaver
 	bool service;       // a service (manifest: kind=service): no tile, runs in the background, started by the helper (not sprite), switched on and off in Settings, Services
 	int web;            // a service's own web page, on this port (manifest: web=9000), shown in Services as an address and a QR code; 0 if none
 	struct sprite_app_option { // switches of its own in its tile's sheet (manifest: option.<name>=<label>, with .note= and .default=on|off; the helper adds .on= or .off='s arguments to exec=), as set in settings/interface.txt (app.<id>.<name>=on|off), or their defaults
@@ -199,6 +201,8 @@ void sprite_set_colour(int warmth, int greys); // main.c: the screen's white thi
 void sprite_set_covered(bool covered); // the shell over everything, an app's too (the screensaver)
 void sprite_saver_start(struct sprite_app *app); // a screensaver app over everything, once it shows
 void sprite_saver_end(void);                  // and closed (a touch, or the screen going off)
+void sprite_saver_fade(void (*then)(void));   // black faded in over everything, then then() (which starts a screensaver app under it); it goes once the app shows
+bool sprite_saver_fading(void);               // that black is up
 
 // main.c: performance trace (SPRITE_TRACE_PERF=1), one line a second while anything moves
 void perf_render(double ms);                  // the shell drew a frame, taking ms

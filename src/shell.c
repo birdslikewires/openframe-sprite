@@ -4920,6 +4920,7 @@ static bool glance(void) {
 // is up. Asleep only if of-backlight's service takes it: without one the screen stays on, and
 // a touch isn't swallowed.
 static void np_pending_check(void);
+static void saver_begin(void);
 static void idle_tick(lv_timer_t *t) {
 	// Asleep: asked again each minute (of-backlight takes a repeat as nothing), so a service
 	// that's been restarted awake, or missed it, has the screen off again
@@ -4943,15 +4944,24 @@ static void idle_tick(lv_timer_t *t) {
 	np_pending_check();
 	if (cal || tp_up() || sprite_sleep_inhibited()) return; // (not over the test patterns, which are being looked at)
 	uint64_t idle = sprite_idle_ms();
-	// (not while the app chosen as the screensaver is the one on screen: it's showing already, and ending the screensaver would close it)
-	if (ss_min && !sleeping && !screensaver_active() && idle >= (uint64_t)ss_min * 60000 && !(saver_app() && saver_app() == sprite_foreground())) {
+	// (not while the app chosen as the screensaver is the one on screen, unless it shows something else as the screensaver (screensaver.args=): it's showing already, and ending the screensaver would close it)
+	struct sprite_app *app = saver_app();
+	if (ss_min && !sleeping && !screensaver_active() && !sprite_saver_fading() && idle >= (uint64_t)ss_min * 60000 &&
+	    !(app && app == sprite_foreground() && !app->saver_told)) {
 		bar_vol_hide();
 		pull_dismiss();
-		screensaver_start(); // the flip clock, and over it Now Playing while something plays, or else the app chosen, once it shows
-		if (saver_np()) nowplaying_saver(true);
-		if (!nowplaying_shown()) sprite_saver_start(saver_app());
+		// An app (unless Now Playing's to show in its place): what's showing fades to black first, and the app comes up from it
+		if (app && !(saver_np() && nowplaying_active())) sprite_saver_fade(saver_begin);
+		else saver_begin();
 	}
 	if (sleep_min && !sleeping && idle >= (uint64_t)sleep_min * 60000) sleep_now();
+}
+
+// The screensaver up: the flip clock, and over it Now Playing while something plays, or else the app chosen, once it shows
+static void saver_begin(void) {
+	screensaver_start();
+	if (saver_np()) nowplaying_saver(true);
+	if (!nowplaying_shown()) sprite_saver_start(saver_app());
 }
 
 // The screen off now (display sleep, or Screen off in the pull-down), if of-backlight's service takes it
@@ -6320,14 +6330,15 @@ static void shop_page_build(void) {
 	// what it may reach, beyond the screen, a bullet point to each
 	section(shop_app_body, STR_SHOP_HEAD_USES);
 	bool net = strstr(a->allow, "network"), mic = strstr(a->allow, "microphone"), snd = mic || strstr(a->allow, "sound");
-	bool music = strstr(a->allow, "music");
+	bool media = strstr(a->allow, "media"), music = !media && strstr(a->allow, "music"); // (media takes in music's)
 	if (net) shop_bullet(shop_app_body, STR_SHOP_USES_NETWORK);
 	if (snd) shop_bullet(shop_app_body, STR_SHOP_USES_SOUND);
 	if (mic) shop_bullet(shop_app_body, STR_SHOP_USES_MICROPHONE);
 	if (music) shop_bullet(shop_app_body, STR_SHOP_USES_MUSIC);
+	if (media) shop_bullet(shop_app_body, STR_SHOP_USES_MEDIA);
 	if (a->service && strstr(a->allow, "lowports")) shop_bullet(shop_app_body, STR_SHOP_USES_LOWPORTS);
 	if (a->service) shop_bullet(shop_app_body, STR_SHOP_USES_BACKGROUND);
-	if (!net && !snd && !music) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &pkg_font_20, C_TEXT);
+	if (!net && !snd && !music && !media) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &pkg_font_20, C_TEXT);
 
 	// where to ask about it: its community, else its source, as a QR code to scan (there's no browser here)
 	section(shop_app_body, STR_SHOP_HEAD_HELP);

@@ -128,6 +128,14 @@ static struct {
 	bool asleep;
 	bool covered; // the shell full screen over everything, an app's too (the screensaver)
 	struct sprite_app *saver; // a screensaver app: over everything once its window maps
+	// The fade to black before a screensaver app, over everything (see sprite_saver_fade)
+	struct wlr_scene_rect *fade;
+	struct wl_event_source *fade_timer;
+	uint64_t fade_t0;
+	double fade_from, fade_to; // its opacity: from, and to, over the fade's time
+	int fade_ms;
+	bool fade_held;            // black, waiting for the screensaver app to show
+	void (*fade_then)(void);   // called once it's black
 	bool saver_kept;          // it was running already (an app left behind the home screen, that's a screensaver too): it carries on as it was when the screensaver ends
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_listener new_inhibitor;
@@ -179,23 +187,130 @@ bool sprite_sleep_inhibited(void) {
 void sprite_set_asleep(bool asleep) { S.asleep = asleep; }
 static void apply_foreground(void);
 static void splash_raise(void);
+static void fade_lift(int delay_ms);
+
+/* ---- the fade to black before a screensaver app: what's showing (an app, or the shell) fades
+   out under black, over everything, the screensaver starts under it, and the black goes once
+   the app shows (or doesn't, in time: the flip clock's under it). An app that shows a picture
+   as the screensaver starts black, and fades its first in itself. ---- */
+
+#define FADE_OUT_MS 700   // to black
+#define FADE_LIFT_MS 300  // the black away, over the screensaver app (black itself, for one that fades in its own)
+#define FADE_HOLD_MS 5000 // at most, waiting for the app to show
+
+static void fade_set(double o) {
+	float black[4] = { 0, 0, 0, (float)o };
+	wlr_scene_rect_set_color(S.fade, black);
+}
+
+static void fade_gone(void) {
+	if (S.fade) wlr_scene_node_destroy(&S.fade->node);
+	S.fade = NULL;
+	if (S.fade_timer) wl_event_source_remove(S.fade_timer);
+	S.fade_timer = NULL;
+	S.fade_held = false;
+	S.fade_then = NULL;
+}
+
+static int fade_step(void *data) {
+	if (S.fade_held) { // waited long enough for the app: whatever's under it now (the flip clock)
+		S.fade_held = false;
+		fade_lift(0);
+		return 0;
+	}
+	int64_t t = (int64_t)(mono_ms() - S.fade_t0); // (below 0 for a lift that's to wait)
+	double f = S.fade_ms > 0 ? (double)t / S.fade_ms : t < 0 ? -1 : 1;
+	if (f < 0) { // (a lift waiting to begin)
+		wl_event_source_timer_update(S.fade_timer, (int)(S.fade_t0 - mono_ms()) + 1);
+		return 0;
+	}
+	if (f >= 1) {
+		if (S.fade_to <= 0) { fade_gone(); return 0; }
+		fade_set(1);
+		void (*then)(void) = S.fade_then;
+		S.fade_then = NULL;
+		S.fade_held = true;
+		wl_event_source_timer_update(S.fade_timer, FADE_HOLD_MS);
+		if (then) then();
+		return 0;
+	}
+	double e = S.fade_to > S.fade_from ? f * f * (3 - 2 * f) : 1 - (1 - f) * (1 - f); // eased in and out to black; out of it, easing out
+	fade_set(S.fade_from + (S.fade_to - S.fade_from) * e);
+	wl_event_source_timer_update(S.fade_timer, 16);
+	return 0;
+}
+
+// Black over everything, faded in, then then() (which starts the screensaver under it)
+void sprite_saver_fade(void (*then)(void)) {
+	if (S.fade) return;
+	float clear[4] = { 0, 0, 0, 0 };
+	S.fade = wlr_scene_rect_create(&S.scene->tree, SPRITE_W, SPRITE_H, clear);
+	S.fade_timer = S.fade ? wl_event_loop_add_timer(S.loop, fade_step, NULL) : NULL;
+	if (!S.fade_timer) { fade_gone(); if (then) then(); return; }
+	S.fade_t0 = mono_ms();
+	S.fade_from = 0;
+	S.fade_to = 1;
+	S.fade_ms = FADE_OUT_MS;
+	S.fade_then = then;
+	apply_foreground(); // (raised above everything but the splash)
+	wl_event_source_timer_update(S.fade_timer, 16);
+}
+
+bool sprite_saver_fading(void) { return S.fade != NULL; }
+
+// The black away, after delay_ms: from wherever it's got to
+static void fade_lift(int delay_ms) {
+	if (!S.fade || S.fade_to <= 0) return; // (lifting already)
+	double now = S.fade_held ? 1 : S.fade_from + (S.fade_to - S.fade_from) * fmin(1, (double)(int64_t)(mono_ms() - S.fade_t0) / S.fade_ms);
+	S.fade_held = false;
+	S.fade_then = NULL;
+	S.fade_from = now;
+	S.fade_to = 0;
+	S.fade_ms = (int)(FADE_LIFT_MS * now);
+	S.fade_t0 = mono_ms() + delay_ms;
+	wl_event_source_timer_update(S.fade_timer, delay_ms + 1);
+}
+
+// A told app's answer: it's been told it's the screensaver (SIGUSR1), so it's drawing black and then its picture: the black lifts a moment later, once its black's there
+static void saver_told(char *reply, void *ctx) {
+	struct sprite_app *a = ctx;
+	if (strcmp(helper_reply_status(reply), "ok")) wlr_log(WLR_ERROR, "%s wasn't told it's the screensaver: %s", a->name, helper_reply_status(reply));
+	if (S.saver == a) fade_lift(150);
+}
+static void saver_tell(struct sprite_app *a, bool on) {
+	char req[96];
+	snprintf(req, sizeof req, "app-saver %.63s %s\n", a->id, on ? "on" : "off");
+	helper_request(req, on ? saver_told : NULL, a);
+}
+
 // A screensaver app runs over the flip clock, which covers the screen while it starts (and
 // if it fails, or quits); it's never the foreground app, and gets no input: a touch ends it.
+// One running already carries on as it was, as the screensaver; one with screensaver.args=
+// is started with them, or, running already, told it's the screensaver till it's not.
 void sprite_saver_start(struct sprite_app *app) {
 	if (S.saver || !app) return;
 	S.saver = app;
 	S.saver_kept = app->pid != 0 && !app->closing;
 	wlr_log(WLR_INFO, "screensaver %s%s", app->name, S.saver_kept ? " (running already)" : "");
-	if (app->pid == 0) apps_launch(app);
-	else if (app->closing) app->reopening = true; // still going from the last time: again once it's gone
+	if (S.saver_kept && app->saver_told) saver_tell(app, true);
+	else if (app->pid == 0 || app->closing) {
+		app->as_saver = app->saver_told;
+		if (app->pid == 0) apps_launch(app);
+		else app->reopening = true; // still going from the last time: again once it's gone
+	}
 	apply_foreground();
+	if (S.saver_kept && !app->saver_told) fade_lift(0); // showing already, as it was
 }
 void sprite_saver_end(void) {
 	struct sprite_app *a = S.saver;
+	if (S.fade) fade_lift(0); // (a touch during the fade, or before the app showed)
 	if (!a) return;
 	S.saver = NULL;
 	a->reopening = false; // (asked for by a start of the screensaver while the last run was still going: it's not wanted now)
-	if (!S.saver_kept) sprite_close_app(a);
+	if (!S.saver_kept) {
+		sprite_close_app(a);
+		a->as_saver = false;
+	} else if (a->saver_told) saver_tell(a, false);
 	S.saver_kept = false;
 	apply_foreground();
 }
@@ -382,6 +497,7 @@ static void apply_foreground(void) {
 	wlr_scene_node_set_enabled(&S.shell_node->node, shell);
 	wlr_scene_node_set_enabled(&S.handle->node, S.fg != NULL && !S.covered);
 	wlr_scene_node_raise_to_top(&S.handle->node);
+	if (S.fade) wlr_scene_node_raise_to_top(&S.fade->node);
 	splash_raise();
 	handle_show(S.fg);
 	shell_set_visible(shell);
@@ -426,6 +542,7 @@ struct sprite_app *sprite_foreground(void) { return S.fg; }
 
 void sprite_open_app(struct sprite_app *app) {
 	if (app->pid == 0) {
+		app->as_saver = false;
 		apps_launch(app);
 		shell_apps_changed();
 		return; // shown when its first window maps
@@ -460,6 +577,7 @@ static void view_mapped(struct sprite_view *v) {
 	if (v->primary && !v->app->view) {
 		v->app->view = v;
 		wlr_log(WLR_INFO, "%s window mapped", v->app->name);
+		if (v->app == S.saver && !S.saver_kept) fade_lift(0); // the screensaver app's come up: the black goes
 		if (v->app->reopen_behind) v->app->reopen_behind = false; // reopened behind (apps_restart)
 		else if (!v->app->saver && v->app != S.saver && !v->app->closing) S.fg = v->app; // a new main window comes to the front (a
 							   // screensaver's, or an app's started as the screensaver, shows only as one)
@@ -759,6 +877,12 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		return;
 	}
 	input_seen();
+	if (S.fade && !S.covered && !S.release_pending) { // fading to the screensaver: stopped, and the touch goes no further
+		S.button_down = true;
+		S.gesture = G_DONE;
+		shell_screensaver_tap();
+		return;
+	}
 	if (S.covered && !S.release_pending) {
 		S.button_down = true;
 		S.gesture = G_DONE;

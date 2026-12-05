@@ -11,8 +11,9 @@
 ##    wifi-status           the Wi-Fi state, as key=value lines, then "ok": interface, saved (the network named in settings/wifi.txt), wpa_state, ssid (the one joined, escaped), address, and trouble=yes when wpa_supplicant has given up on the network for now (most often a wrong password). Never the password.
 ##    wifi-join             join a network: the request line, then a line with its name (SSID) and a line with its password (empty for an open network). They go into settings/wifi.txt, as name= and password=, and of-netplan applies them, as it would at boot. Answers once they're written.
 ##    wifi-forget           empty name= and password= in settings/wifi.txt, and apply that
-##    app-start <id> [:N]   start an app in a sandbox (see Apps below), with X display :N for an X11 app: answers "pid <main pid>", then "ok"
+##    app-start <id> [:N] [saver]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, and as the screensaver with saver: answers "pid <main pid>", then "ok"
 ##    app-stop <id>         stop an app: SIGTERM to all its processes, SIGKILL 2 s later
+##    app-saver <id> on|off  tell a running app with screensaver.args= that it's become the screensaver (SIGUSR1), or stopped being it (SIGUSR2)
 ##    ssh-status            logging in as "of", as key=value lines, then "ok": password=none (it has none: SSH needs a key, and sudo can't be used), password=shared (still "joggler", which every unit used to have) or password=set; and keys=<number of authorized keys>. Never the password or its hash.
 ##    ssh-password          set the password of "of": the request line, then a line with the password (8 to 64 characters, no control characters), and start the SSH server, which images keep off until someone can log in
 ##    name-set              the OpenFrame's name: the request line, then a line with the name (up to 64 characters, any but control characters; empty for openframe), into settings/name.txt, which openframe-scripts' name-settings then applies (the hostname made from it, and the name kept as written)
@@ -44,9 +45,9 @@
 ##
 ##  Wi-Fi is set up the OpenFrame way (see of-netplan): settings/wifi.txt on the boot volume, editable from any computer, turned into a netplan configuration. Only name= and password= are changed here: a fixed address in the file stays as it is.
 ##
-##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). Its manifest may give it switches of its own, which Sprite shows in its tile's sheet (option.<name>=<label>, up to two): each adds the arguments of its option.<name>.on= or .off= to exec=, as it's set in settings/interface.txt (app.<id>.<name>=on|off) or by its option.<name>.default=, off if it hasn't one. It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It's bound to sprite.service, so it stops when sprite does.
+##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). media is the owner's own files, /media/internal, to read and write, as the group media (whose files they are), with the USB drives and network shares under /media/music to read, and a USB drive to write for a moment, as openframe-scripts' usb-write hands one to the group: a Photos app's, to import and export. An app started as the screensaver gets its manifest's screensaver.args= after its exec= (and its options' arguments). Its manifest may give it switches of its own, which Sprite shows in its tile's sheet (option.<name>=<label>, up to two): each adds the arguments of its option.<name>.on= or .off= to exec=, as it's set in settings/interface.txt (app.<id>.<name>=on|off) or by its option.<name>.default=, off if it hasn't one. It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It's bound to sprite.service, so it stops when sprite does.
 ##
-##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off (a file /var/lib/sprite-services/off/<id>, root's), and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else (an app, too) can't see /media at all. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
+##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off (a file /var/lib/sprite-services/off/<id>, root's), and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else that hasn't allow=media (below) can't see /media at all. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
 
 SETTINGS="/boot/settings/interface.txt"
 OLDSETTINGS="/boot/settings/sprite.txt"   # its name until 26.11.122 (the postinst moves it)
@@ -143,11 +144,11 @@ app_manifest() {
 	return 1
 }
 
-# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND and M_MEMORY, and its options (option.<name>=<label>, see Apps above): M_OPTS, their names in order (those with a label, as sprite shows them, up to two), and each one's default, and arguments on and off, in M_OPT_DEFAULT, M_OPT_ON and M_OPT_OFF. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
+# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND, M_MEMORY and M_SAVER_ARGS (screensaver.args=), and its options (option.<name>=<label>, see Apps above): M_OPTS, their names in order (those with a label, as sprite shows them, up to two), and each one's default, and arguments on and off, in M_OPT_DEFAULT, M_OPT_ON and M_OPT_OFF. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
 declare -A M_OPT_DEFAULT M_OPT_ON M_OPT_OFF
 app_read() {
 	local LINE K N
-	M_EXEC="" M_BUILTIN="" M_DISPLAY="" M_ALLOW="" M_KIND="" M_MEMORY="" M_OPTS=""
+	M_EXEC="" M_BUILTIN="" M_DISPLAY="" M_ALLOW="" M_KIND="" M_MEMORY="" M_SAVER_ARGS="" M_OPTS=""
 	M_OPT_DEFAULT=() M_OPT_ON=() M_OPT_OFF=()
 	while IFS= read -r LINE || [ -n "$LINE" ]; do
 		LINE="${LINE%"${LINE##*[![:space:]]}"}"
@@ -160,6 +161,7 @@ app_read() {
 			allow) M_ALLOW="${LINE#*=}" ;;
 			kind) M_KIND="${LINE#*=}" ;;
 			memory) M_MEMORY="${LINE#*=}" ;;
+			screensaver.args) M_SAVER_ARGS="${LINE#*=}" ;;
 			option.*)
 				N="${K#option.}"
 				case "$N" in
@@ -258,7 +260,12 @@ sandbox_props() {
 		P+=(-p PrivateDevices=yes)
 	fi
 	# music: the USB drives and network shares mounted under /media, read-only (ProtectSystem), or nothing there at all
-	[[ " $M_ALLOW " == *" music "* ]] || P+=(-p InaccessiblePaths=-/media)
+	# media: those too, and the owner's own files in /media/internal (openframe-scripts' media) to read and write, as the group media, which may (an app's own user is held to the folder's quota, as root isn't); and, through usb-write (of-usb-write.socket, the group's), a USB drive made writable for a moment, to export to
+	if [[ " $M_ALLOW " == *" media "* ]] && getent group media >/dev/null; then
+		P+=(-p SupplementaryGroups=media -p ReadWritePaths=-/media/internal)
+	elif [[ " $M_ALLOW " != *" music "* ]]; then
+		P+=(-p InaccessiblePaths=-/media)
+	fi
 	# lowports, a service's only: opening network ports below 1024, and no other capability (systemd here has no BPF, so it can't be held to particular ports: SocketBindAllow= needs it)
 	if [ "$M_KIND" = service ] && [[ " $M_ALLOW " == *" lowports "* ]]; then
 		P+=(-p CapabilityBoundingSet=CAP_NET_BIND_SERVICE -p AmbientCapabilities=CAP_NET_BIND_SERVICE)
@@ -266,13 +273,15 @@ sandbox_props() {
 }
 
 app_start() {
-	local ID="$1" DISP="$2" M UNIT PID
+	local ID="$1" DISP="$2" SAVER="$3" M UNIT PID
 	M=$(app_manifest "$ID") || answer "error: no app $ID"
 	app_read "$M"
 	[ -n "$M_EXEC" ] || answer "error: $ID has nothing to run"
 	[ -z "$M_BUILTIN" ] || answer "error: $ID is part of Sprite"
 	[ "$M_KIND" != service ] || answer "error: $ID is a service"
 	app_option_args "$ID"
+	# started as the screensaver: its own arguments for that, if it has any
+	[ -n "$SAVER" ] && [ -n "$M_SAVER_ARGS" ] && M_ARGS+=" $M_SAVER_ARGS"
 	UNIT="sprite-app-$ID.service"
 	sandbox_props "$ID" "$UNIT"
 	P+=(
@@ -614,15 +623,29 @@ case "$CMD" in
 		answer ok
 		;;
 	app-start|app-stop)
-		ID="${ARG%% *}"
-		DISP=""
-		[ "$ID" = "$ARG" ] || DISP="${ARG#* }"
+		# app-start <id> [<X display>] [saver]: saver, as the screensaver
+		read -ra W <<< "$ARG"
+		ID="${W[0]:-}" DISP="" SAVER=""
+		for A in "${W[@]:1}"; do
+			case "$A" in saver) SAVER=1 ;; *) DISP="$A" ;; esac
+		done
 		# an app's id is its manifest's file name, which is also in its unit's name
 		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad app id"
 		if [ "$CMD" = app-start ]; then
-			app_start "$ID" "$DISP"
+			app_start "$ID" "$DISP" "$SAVER"
 		fi
 		systemctl --no-block stop "sprite-app-$ID.service" 2>/dev/null
+		answer ok
+		;;
+	app-saver)
+		# app-saver <id> on|off: a running app that has screensaver.args= has become the screensaver (SIGUSR1) or stopped being it (SIGUSR2), to show what it shows as one, then go back to what it was showing. Only an app whose manifest says it takes them: the signals' own action would end any other.
+		ID="${ARG%% *}" ON="${ARG#* }"
+		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad app id"
+		M=$(app_manifest "$ID") || answer "error: no app $ID"
+		app_read "$M"
+		[ -n "$M_SAVER_ARGS" ] || answer "error: $ID isn't told"
+		case "$ON" in on) SIG=SIGUSR1 ;; off) SIG=SIGUSR2 ;; *) answer "error: on or off" ;; esac
+		systemctl kill --kill-whom=main -s "$SIG" "sprite-app-$ID.service" 2>/dev/null || answer "error: $ID isn't running"
 		answer ok
 		;;
 	service-status)

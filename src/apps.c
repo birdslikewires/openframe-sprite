@@ -14,9 +14,10 @@
 //   bar=yes              (the status bar stays above it, its window below; default full screen)
 //   kind=screensaver     (a screensaver: no tile; chosen in Settings, Display, and shown over everything after a while untouched, until a touch)
 //   screensaver=yes      (an app that can be the screensaver too: its tile, and a choice in Settings, Display, run the same way as one when it's chosen)
+//   screensaver.args=--slideshow  (and what it's given to start as the screensaver, which the helper adds; running already, it's told instead, SIGUSR1 as it becomes the screensaver and SIGUSR2 as it stops, and goes back to what it was showing)
 //   kind=service         (a service: no tile; it runs in the background, started by the helper at boot, and is switched on and off in Settings, Services)
 //   web=9000             (a service's own web page, on this port: Services shows its address, and a QR code to it)
-//   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, and lowports for a service; read by the helper)
+//   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, media (the owner's files, to read and write), and lowports for a service; read by the helper)
 //   option.remote=Allow remote control   (a switch of the app's own in its tile's sheet, up to two, in the order they come, with:
 //   option.remote.note=Anyone on your network can control it.   (a line or two under it)
 //   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)
@@ -132,6 +133,7 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 		else if (!strcmp(k, "bar")) a->bar = !strcmp(v, "yes");
 		else if (!strcmp(k, "kind")) { a->saver = !strcmp(v, "screensaver"); a->service = !strcmp(v, "service"); }
 		else if (!strcmp(k, "screensaver")) a->saver_too = !strcmp(v, "yes");
+		else if (!strcmp(k, "screensaver.args")) a->saver_told = v[0] != 0;
 		else if (!strcmp(k, "web")) a->web = atoi(v) > 0 && atoi(v) < 65536 ? atoi(v) : 0;
 		else if (!strncmp(k, "option.", 7)) manifest_option(a, k + 7, v);
 		else if (!strcmp(k, "handle"))
@@ -250,7 +252,7 @@ void apps_rescan(void) {
 			// what the manifest says, leaving what's running as it is
 			bool differs = a->gone || strcmp(a->name, m.name) || strcmp(a->exec, m.exec) || strcmp(a->icon, m.icon) ||
 				a->color != m.color || a->builtin != m.builtin || a->x11 != m.x11 || a->bar != m.bar ||
-				a->saver != m.saver || a->saver_too != m.saver_too || a->service != m.service || a->web != m.web || a->handle != m.handle ||
+				a->saver != m.saver || a->saver_too != m.saver_too || a->saver_told != m.saver_told || a->service != m.service || a->web != m.web || a->handle != m.handle ||
 				a->n_options != m.n_options || memcmp(a->options, m.options, sizeof a->options);
 			if (!differs) continue;
 			if (a->gone) wlr_log(WLR_INFO, "app %s (%s) is back", m.id, m.name);
@@ -263,6 +265,7 @@ void apps_rescan(void) {
 			a->bar = m.bar;
 			a->saver = m.saver;
 			a->saver_too = m.saver_too;
+			a->saver_told = m.saver_told;
 			a->service = m.service;
 			a->web = m.web;
 			a->handle = m.handle;
@@ -450,7 +453,7 @@ void apps_launch(struct sprite_app *app) {
 	}
 	if (apps_sandboxed()) {
 		char req[128];
-		snprintf(req, sizeof req, "app-start %s %s\n", app->id, app->x11 ? env_x : "");
+		snprintf(req, sizeof req, "app-start %s %s%s\n", app->id, app->x11 ? env_x : "", app->as_saver ? " saver" : "");
 		app->pending = true;
 		wlr_log(WLR_INFO, "starting %s: %s", app->name, app->exec);
 		helper_request(req, launched, app);
