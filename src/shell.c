@@ -4050,10 +4050,22 @@ static void aud_rate_changed(lv_event_t *e) {
 }
 
 // The volume, set as the slider moves (in-process: nothing's started for each step), and kept
-// for the next start once it's let go.
+// for the next start once it's let go. The control may not have the level asked for (audio.c),
+// so what's shown is the level it took, and the slider goes to it once it's let go.
 static void aud_slid(lv_event_t *e) {
 	int v = (int)lv_slider_get_value(aud_slider);
-	if (audio_set_volume(aud_out, aud_mixer, v)) { aud_now_show(v); bar_aud_icon(v); }
+	if (!audio_set_volume(aud_out, aud_mixer, v)) return;
+	v = audio_volume(aud_out, aud_mixer);
+	aud_now_show(v);
+	bar_aud_icon(v);
+}
+static void aud_settle(void) {
+	int v = audio_volume(aud_out, aud_mixer);
+	if (v < 0) return;
+	if (aud_slider) lv_slider_set_value(aud_slider, v, LV_ANIM_OFF);
+	if (bar_vol_slider) lv_slider_set_value(bar_vol_slider, v, LV_ANIM_OFF);
+	aud_now_show(v);
+	bar_aud_icon(v);
 }
 
 // Kept for the next start once the slider's been left AUD_STORE_MS (a root process each time:
@@ -4066,6 +4078,7 @@ static void aud_store(lv_timer_t *t) {
 	helper_request("audio-store\n", aud_store_done, NULL);
 }
 static void aud_released(lv_event_t *e) {
+	aud_settle();
 	timer_cancel(&aud_store_timer);
 	aud_store_timer = timer_once(aud_store, AUD_STORE_MS);
 }
@@ -4139,6 +4152,7 @@ static void aud_box_clicked(lv_event_t *e) {
 static void bar_vol_slid(lv_event_t *e) {
 	int v = (int)lv_slider_get_value(bar_vol_slider);
 	if (!audio_set_volume(aud_out, aud_mixer, v)) return;
+	v = audio_volume(aud_out, aud_mixer);
 	bar_aud_icon(v);
 	if (aud_slider) lv_slider_set_value(aud_slider, v, LV_ANIM_OFF);
 	aud_now_show(v);

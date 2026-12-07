@@ -84,12 +84,16 @@ int audio_volume(const char *card, const char *ctl) {
 	return p < 0 ? 0 : p > 100 ? 100 : p;
 }
 
+// A control has fewer levels than the slider (an OpenFrame 1's HDA Master has 32, 1.5 dB apart, which are 0, then 18% to 100% in steps of 1% to 6%), so a level asked for is rounded towards where the slider's going, so every step moves. Where it's going is from the level last asked for, not what that became: after 1% became 18%, 2% is still upwards (taken from 18%, it was rounded down to off, and a drag up from off ended at off or 18% by turns). Unless the volume's been changed elsewhere since (amixer, Shairport Sync), when it's from where it is now.
+static int asked = -1, became = -1;
+
 bool audio_set_volume(const char *card, const char *ctl, int pct) {
 	if (!mixer_open(card, ctl)) return false;
 	if (pct < 0) pct = 0;
 	if (pct > 100) pct = 100;
 	int was = audio_volume(card, ctl);
-	int dir = pct >= was ? 1 : -1; // (rounding towards where it's going, so every step moves)
+	int from = asked >= 0 && was == became ? asked : was;
+	int dir = pct >= from ? 1 : -1;
 	double vol = pct / 100.0;
 	long min, max;
 	int err;
@@ -108,6 +112,8 @@ bool audio_set_volume(const char *card, const char *ctl, int pct) {
 	}
 	// 0 is off, anything else on (a level on its own leaves a mute as it was)
 	if (snd_mixer_selem_has_playback_switch(el)) snd_mixer_selem_set_playback_switch_all(el, pct > 0);
+	asked = pct;
+	became = audio_volume(card, ctl);
 	return err >= 0;
 }
 
