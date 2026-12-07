@@ -19,8 +19,10 @@
 // "sprt" srce, its id (its manifest's name), which starts its session, and shows the app's name
 // where AirPlay's would be. Then, as they change: "sprt" name, where it's playing from (a
 // station), "sprt" live (a live stream: no times), core minm, asar and asal, ssnc PICT, a
-// heartbeat (ssnc phbt) every few seconds while it plays, and ssnc aend as it stops. Now Playing
-// only shows things: an app's own screen has its controls. But Sprite tells it two things, to the
+// heartbeat (ssnc phbt) every few seconds while it plays, and ssnc aend as it stops. It can ask
+// for Now Playing to show, over everything till a touch, as the bar's note does ("sprt" show,
+// in its session: Radio, opening with its first station, so a unit that opens it at startup
+// comes up playing). Now Playing only shows things: an app's own screen has its controls. But Sprite tells it two things, to the
 // address its items come from, as "sprt" paus and "sprt" play: AirPlay has started, so stop for
 // now; and AirPlay's over (its session ended, 10 s after it stopped), so carry on. It's told
 // nothing more meanwhile, and what it sends is left aside, unless it starts again by itself (a
@@ -630,6 +632,9 @@ static void app_item(uint32_t code, const uint8_t *d, size_t n) {
 		set_str(np.station, sizeof np.station, d, n);
 	} else if (code == code4("live")) {
 		np.live = true;
+	} else if (code == code4("show")) {
+		nowplaying_open(); // (as the bar's note does)
+		return;
 	} else {
 		return;
 	}
