@@ -1008,8 +1008,8 @@ static void fade_done(lv_anim_t *a) { if (!np_vis) faded_out(); }
 static void fade(bool in) {
 	lv_anim_delete(scr, fade_cb);
 	lv_opa_t from = lv_obj_get_style_opa(scr, 0), to = in ? LV_OPA_COVER : LV_OPA_TRANSP;
-	// over an app (not the screensaver), at once: the shell's own page is what would show through, not the app (its windows aren't drawn while the shell covers them)
-	if (sprite_foreground() && !screensaver_active()) {
+	// over an app (not the screensaver), at once: the shell's own page is what would show through, not the app (its windows aren't drawn while the shell covers them). So too over an app opening (Radio at startup, asking for it before its window's up): the home screen would show through, where it's black till the app comes
+	if ((sprite_foreground() || sprite_holding()) && !screensaver_active()) {
 		lv_obj_set_style_opa(scr, to, 0);
 		from = to;
 	}

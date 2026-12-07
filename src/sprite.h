@@ -117,6 +117,7 @@ void apps_end_all(void);                      // at exit: end every app sprite l
 struct sprite_app *apps_autostart(void);      // the app opened at startup, or NULL
 void apps_restart(struct sprite_app *a, bool behind); // close it and open it again
 struct sprite_app *sprite_foreground(void);   // the app on screen, NULL for the shell
+bool sprite_holding(void);                    // an app opening (black till its window comes), as the startup app at start
 void apps_set_autostart(struct sprite_app *app, bool on);
 
 // main.c, for the shell
