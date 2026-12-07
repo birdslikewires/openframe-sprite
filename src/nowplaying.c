@@ -94,6 +94,7 @@ static struct {
 // The app that last said it was playing, and where it's told things: held, while AirPlay plays in its place
 static struct {
 	bool set, held;
+	bool gone;              // (not set: the app at addr has gone, and anything still on its way from there is dropped)
 	struct sockaddr_in addr;
 	char id[64];            // which app it is (its session ends if it does: nowplaying_app_gone)
 } np_src;
@@ -630,6 +631,7 @@ static void app_item(uint32_t code, const uint8_t *d, size_t n) {
 		if (!same) np_src.held = false;
 		np_src.addr = *np_from;
 		np_src.set = true;
+		np_src.gone = false;
 		snprintf(np_src.id, sizeof np_src.id, "%s", a->id);
 		// started by itself (Radio's station as it opens, or as it's reopened), while AirPlay plays: it waits, as one stopped for AirPlay does, and carries on as AirPlay ends
 		if (code == code4("asrc") && np.active && !np.app[0] && np.playing) {
@@ -782,9 +784,13 @@ static int np_readable(int fd, uint32_t mask, void *data) {
 		if (r < 0) break;
 		if (r < 8) continue;
 		uint32_t type = be32(pkt), code = be32(pkt + 4);
-		bool from = np_src.set && sl == sizeof sa && sa.sin_port == np_src.addr.sin_port && sa.sin_addr.s_addr == np_src.addr.sin_addr.s_addr;
+		bool there = sl == sizeof sa && sa.sin_port == np_src.addr.sin_port && sa.sin_addr.s_addr == np_src.addr.sin_addr.s_addr;
+		bool from = np_src.set && there;
+		// from an app that's gone (a crash, its last items behind it): not AirPlay's, so dropped. Unless it's an app starting again from there
+		if (np_src.gone && there && !(type == code4("sprt") && (code == code4("srce") || code == code4("asrc")))) continue;
 		if (type == code4("ssnc") && code == code4("chnk")) {
 			if (r < 24) continue;
+			if (from && np_src.held) continue; // (stopped for AirPlay, its picture still on its way: not mixed into AirPlay's own)
 			uint32_t ix = be32(pkt + 8), count = be32(pkt + 12), ct = be32(pkt + 16), cc = be32(pkt + 20);
 			size_t len = r - 24;
 			if (ix == 0) { chunk_len = 0; chunk_count = count; chunk_type = ct; chunk_code = cc; chunk_next = 0; chunk_ok = true; }
@@ -1167,7 +1173,7 @@ void nowplaying_asleep(bool asleep) {
 
 // An app's gone (closed, or crashed): its session with it, said or not, and nothing's held for it
 void nowplaying_app_gone(const char *id) {
-	if (np_src.set && !strcmp(np_src.id, id)) np_src.set = np_src.held = false;
+	if (np_src.set && !strcmp(np_src.id, id)) { np_src.set = np_src.held = false; np_src.gone = true; }
 	if (!np.app[0] || strcmp(np.app, id)) return;
 	if (np_log) fprintf(stderr, "sprite: now playing: %s has gone: its session's over\n", id);
 	clear_all();

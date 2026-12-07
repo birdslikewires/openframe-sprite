@@ -548,6 +548,7 @@ bool sprite_holding(void) { return S.hold != NULL; }
 struct sprite_app *sprite_held_for(void) { return S.hold; }
 
 void sprite_open_app(struct sprite_app *app) {
+	app->reopen_behind = false; // (opened: in front, even if it's being reopened behind just now)
 	if (app->pid == 0) {
 		app->as_saver = false;
 		apps_launch(app);
@@ -567,6 +568,7 @@ void sprite_close_app(struct sprite_app *app) {
 		if (v->xdg) wlr_xdg_toplevel_send_close(v->xdg);
 		else if (v->xw && !v->xw->override_redirect) wlr_xwayland_surface_close(v->xw);
 	}
+	app->reopening = app->reopened = app->reopen_behind = false; // (closed by the owner: not opened again, even if it was about to be)
 	apps_close(app);
 	if (S.fg == app) sprite_go_home();
 }

@@ -431,6 +431,7 @@ static void launched(char *reply, void *data) {
 		return;
 	}
 	a->pid = pid;
+	a->reopened = false; // (told: kept till now for a try again, should this one not have started)
 	a->pidfd = pidfd_open(pid, 0);
 	if (a->pidfd >= 0)
 		a->exit_src = wl_event_loop_add_fd(sprite_event_loop(), a->pidfd, WL_EVENT_READABLE, app_gone, a);
@@ -454,7 +455,6 @@ void apps_launch(struct sprite_app *app) {
 	if (apps_sandboxed()) {
 		char req[128];
 		snprintf(req, sizeof req, "app-start %s %s%s%s\n", app->id, app->x11 ? env_x : "", app->as_saver ? " saver" : "", app->reopened ? " reopened" : "");
-		app->reopened = false;
 		app->pending = true;
 		wlr_log(WLR_INFO, "starting %s: %s", app->name, app->exec);
 		helper_request(req, launched, app);
@@ -463,7 +463,7 @@ void apps_launch(struct sprite_app *app) {
 	const char *user = getenv("SPRITE_USER") ? getenv("SPRITE_USER") : "sprite";
 	struct passwd *pw = getpwnam(user);
 	pid_t pid = fork();
-	if (pid < 0) { wlr_log(WLR_ERROR, "fork: %s", strerror(errno)); return; }
+	if (pid < 0) { wlr_log(WLR_ERROR, "fork: %s", strerror(errno)); app->reopened = false; return; }
 	if (pid == 0) {
 		setsid();
 		signal(SIGHUP, SIG_DFL); // (the compositor ignores it: an ignored signal survives exec)
@@ -576,7 +576,7 @@ void apps_close(struct sprite_app *a) {
 		// Not running yet: still starting (the helper, or waiting for X), it's stopped as soon as it is; due to be reopened (apps_restart), it isn't
 		if (a->pending) a->close_on_start = true;
 		if (a->restart_timer) wl_event_source_timer_update(a->restart_timer, 0);
-		a->reopening = a->reopened = false;
+		a->reopening = a->reopened = a->reopen_behind = false;
 		return;
 	}
 	a->closing = true;
@@ -598,8 +598,8 @@ static void exited(struct sprite_app *a) {
 		wl_event_source_timer_update(a->restart_timer, 300);
 		return;
 	}
-	if (a->closing) { a->closing = false; return; }
-	if (a != apps_autostart()) return;
+	a->reopen_behind = false; // (not opened again behind: in front, if at all)
+	if (a->closing || a != apps_autostart()) { a->closing = a->reopened = false; return; }
 	uint32_t now = mono_ms();
 	if (!a->quick_exits || now - a->first_exit_ms > 60000) { a->quick_exits = 0; a->first_exit_ms = now; }
 	if (++a->quick_exits >= 3) {
@@ -609,6 +609,7 @@ static void exited(struct sprite_app *a) {
 		shell_notice(s);
 		wlr_log(WLR_ERROR, "%s exited 3 times in a minute; not reopening", a->name);
 		a->quick_exits = 0;
+		a->reopened = false;
 		return;
 	}
 	sprite_hold_for(a);
