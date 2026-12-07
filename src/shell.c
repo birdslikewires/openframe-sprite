@@ -959,7 +959,8 @@ static void net_clicked(lv_event_t *e);
 static void upd_box_clicked(lv_event_t *e);
 static void aud_box_clicked(lv_event_t *e);
 static void bar_vol_hide(void);
-static void np_box_clicked(lv_event_t *e) { bar_vol_hide(); pull_dismiss(); nowplaying_open(); }
+void shell_nowplaying_show(void) { bar_vol_hide(); pull_dismiss(); nowplaying_open(); }
+static void np_box_clicked(lv_event_t *e) { shell_nowplaying_show(); }
 static void bar_vol_slid(lv_event_t *e);
 static void bar_vol_pressed(lv_event_t *e);
 static void bar_vol_released(lv_event_t *e);

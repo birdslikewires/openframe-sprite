@@ -453,7 +453,8 @@ void apps_launch(struct sprite_app *app) {
 	}
 	if (apps_sandboxed()) {
 		char req[128];
-		snprintf(req, sizeof req, "app-start %s %s%s\n", app->id, app->x11 ? env_x : "", app->as_saver ? " saver" : "");
+		snprintf(req, sizeof req, "app-start %s %s%s%s\n", app->id, app->x11 ? env_x : "", app->as_saver ? " saver" : "", app->reopened ? " reopened" : "");
+		app->reopened = false;
 		app->pending = true;
 		wlr_log(WLR_INFO, "starting %s: %s", app->name, app->exec);
 		helper_request(req, launched, app);
@@ -484,6 +485,7 @@ void apps_launch(struct sprite_app *app) {
 		setenv("LD_LIBRARY_PATH", "/opt/sprite/lib:/opt/sprite/lib/i386-linux-gnu", 1);
 		unsetenv("LIBSEAT_BACKEND");
 		unsetenv("WLR_RENDERER");
+		if (app->reopened) setenv("SPRITE_REOPENED", "1", 1); // (apps_restart: as sprite-helper says it)
 		int fd = open("/dev/null", O_RDWR);
 		if (fd >= 0) { dup2(fd, 0); close(fd); }
 		char cmd[sizeof app->exec + 8];
@@ -492,6 +494,7 @@ void apps_launch(struct sprite_app *app) {
 		_exit(127);
 	}
 	app->pid = pid;
+	app->reopened = false;
 	wlr_log(WLR_INFO, "launched %s (pid %d): %s", app->name, pid, app->exec);
 }
 
@@ -573,7 +576,7 @@ void apps_close(struct sprite_app *a) {
 		// Not running yet: still starting (the helper, or waiting for X), it's stopped as soon as it is; due to be reopened (apps_restart), it isn't
 		if (a->pending) a->close_on_start = true;
 		if (a->restart_timer) wl_event_source_timer_update(a->restart_timer, 0);
-		a->reopening = false;
+		a->reopening = a->reopened = false;
 		return;
 	}
 	a->closing = true;
@@ -587,8 +590,10 @@ void apps_close(struct sprite_app *a) {
 // The startup app is reopened when it exits, unless it was closed from the shell or keeps failing (three exits within a minute).
 static void exited(struct sprite_app *a) {
 	if (a->close_timer) wl_event_source_timer_update(a->close_timer, 0);
-	if (a->reopening) { // apps_restart: opened again straight away
+	nowplaying_app_gone(a->id); // (playing, and gone without saying so: a crash, say)
+	if (a->reopening) { // apps_restart: opened again straight away, and told so
 		a->reopening = a->closing = false;
+		a->reopened = true;
 		if (!a->restart_timer) a->restart_timer = wl_event_loop_add_timer(sprite_event_loop(), restart_cb, a);
 		wl_event_source_timer_update(a->restart_timer, 300);
 		return;

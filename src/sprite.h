@@ -93,6 +93,7 @@ struct sprite_app {
 	bool reopening;     // closed to be opened again at once (apps_restart)
 	bool close_on_start; // closed while it was still starting: stopped once it's running
 	bool reopen_behind; // and its window to come back behind what's showing, not in front
+	bool reopened;      // and told so as it starts (SPRITE_REOPENED=1): to carry on as it was, playing what it played, say
 	int close_stage;
 	struct wl_event_source *close_timer, *restart_timer;
 	int quick_exits;    // exits within a minute of the first, for the startup app
@@ -117,7 +118,8 @@ void apps_end_all(void);                      // at exit: end every app sprite l
 struct sprite_app *apps_autostart(void);      // the app opened at startup, or NULL
 void apps_restart(struct sprite_app *a, bool behind); // close it and open it again
 struct sprite_app *sprite_foreground(void);   // the app on screen, NULL for the shell
-bool sprite_holding(void);                    // an app opening (black till its window comes), as the startup app at start
+bool sprite_holding(void);
+struct sprite_app *sprite_held_for(void);   // the app being held for (opening at startup, say), or NULL                    // an app opening (black till its window comes), as the startup app at start
 void apps_set_autostart(struct sprite_app *app, bool on);
 
 // main.c, for the shell
@@ -191,6 +193,8 @@ void nowplaying_saver(bool on);               // shown in place of the screensav
 void nowplaying_asleep(bool asleep);          // the screen's off: nothing to draw for
 void nowplaying_open(void);                   // from the bar's note: over everything, till a touch
 void nowplaying_close(void);                  // a touch: it goes (and the screensaver with it)
+void nowplaying_app_gone(const char *id);     // apps.c: an app's ended, its session (if it had one) with it
+void shell_nowplaying_show(void);             // shell.c: Now Playing opened, as the bar's note opens it (what's open over the bar put away first)
 bool nowplaying_format(char *o, size_t n, int mixed, void (*rate)(int, char *, size_t)); // what AirPlay's sending, and the rate it's played at (mixed: the mixer's; 0: direct) (Settings, Audio)
 void shell_nowplaying_changed(void);          // shell.c: the bar's note shows while something's playing
 void shell_nowplaying_shown(bool shown);      // shell.c: it's come up over the screensaver, or gone (a screensaver app stops meanwhile)

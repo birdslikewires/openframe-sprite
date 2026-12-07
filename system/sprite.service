@@ -55,8 +55,8 @@ ExecStart=/opt/sprite/bin/sprite
 # no say in it). The framebuffer the console draws in is blanked too: it's what shows as Sprite
 # lets go, and it can still hold an earlier picture of the console (start-up's messages, that
 # broadcast) though tty1's text is cleared, which showed for a moment before Plymouth's splash.
-# Blanked while Sprite still covers it, so nothing's seen.
-ExecStop=-+/bin/sh -c 'printf "\\033[H\\033[2J\\033[3J" > /dev/tty1; dd if=/dev/zero of=/dev/fb0 bs=64k 2>/dev/null; exit 0'
+# Blanked while Sprite still covers it, so nothing's seen (and, with no framebuffer, nothing: not a file made in its place).
+ExecStop=-+/bin/sh -c 'printf "\\033[H\\033[2J\\033[3J" > /dev/tty1; dd if=/dev/zero of=/dev/fb0 bs=64k conv=nocreat 2>/dev/null; exit 0'
 Restart=on-failure
 # (SIGHUP is a clean exit to systemd: restarted all the same, should one ever get through)
 RestartForceExitStatus=SIGHUP

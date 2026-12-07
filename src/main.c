@@ -545,6 +545,7 @@ void sprite_go_home(void) {
 
 struct sprite_app *sprite_foreground(void) { return S.fg; }
 bool sprite_holding(void) { return S.hold != NULL; }
+struct sprite_app *sprite_held_for(void) { return S.hold; }
 
 void sprite_open_app(struct sprite_app *app) {
 	if (app->pid == 0) {

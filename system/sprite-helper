@@ -11,7 +11,7 @@
 ##    wifi-status           the Wi-Fi state, as key=value lines, then "ok": interface, saved (the network named in settings/wifi.txt), wpa_state, ssid (the one joined, escaped), address, and trouble=yes when wpa_supplicant has given up on the network for now (most often a wrong password). Never the password.
 ##    wifi-join             join a network: the request line, then a line with its name (SSID) and a line with its password (empty for an open network). They go into settings/wifi.txt, as name= and password=, and of-netplan applies them, as it would at boot. Answers once they're written.
 ##    wifi-forget           empty name= and password= in settings/wifi.txt, and apply that
-##    app-start <id> [:N] [saver]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, and as the screensaver with saver: answers "pid <main pid>", then "ok"
+##    app-start <id> [:N] [saver] [reopened]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, as the screensaver with saver, and with reopened when it's been closed to be opened again at once (for a change of sound output, or of its options), which it's told as SPRITE_REOPENED=1, to carry on as it was: answers "pid <main pid>", then "ok"
 ##    app-stop <id>         stop an app: SIGTERM to all its processes, SIGKILL 2 s later
 ##    app-saver <id> on|off  tell a running app with screensaver.args= that it's become the screensaver (SIGUSR1), or stopped being it (SIGUSR2)
 ##    ssh-status            logging in as "of", as key=value lines, then "ok": password=none (it has none: SSH needs a key, and sudo can't be used), password=shared (still "joggler", which every unit used to have) or password=set; and keys=<number of authorized keys>. Never the password or its hash.
@@ -273,7 +273,7 @@ sandbox_props() {
 }
 
 app_start() {
-	local ID="$1" DISP="$2" SAVER="$3" M UNIT PID
+	local ID="$1" DISP="$2" SAVER="$3" REOPENED="$4" M UNIT PID
 	M=$(app_manifest "$ID") || answer "error: no app $ID"
 	app_read "$M"
 	[ -n "$M_EXEC" ] || answer "error: $ID has nothing to run"
@@ -295,6 +295,7 @@ app_start() {
 		# sdl12-compat loads our Mesa-free SDL2 at run time
 		--setenv=LD_LIBRARY_PATH=/opt/sprite/lib:/opt/sprite/lib/i386-linux-gnu
 	)
+	[ -n "$REOPENED" ] && P+=(--setenv=SPRITE_REOPENED=1)
 	if [ "$M_DISPLAY" = x11 ]; then
 		[[ "$DISP" =~ ^:[0-9]{1,2}$ ]] || answer "error: $ID needs X, which isn't there"
 		P+=(--setenv=DISPLAY="$DISP" -p BindPaths=/tmp/.X11-unix)
@@ -624,16 +625,16 @@ case "$CMD" in
 		answer ok
 		;;
 	app-start|app-stop)
-		# app-start <id> [<X display>] [saver]: saver, as the screensaver
+		# app-start <id> [<X display>] [saver] [reopened]: saver, as the screensaver; reopened, opened again at once (SPRITE_REOPENED=1)
 		read -ra W <<< "$ARG"
-		ID="${W[0]:-}" DISP="" SAVER=""
+		ID="${W[0]:-}" DISP="" SAVER="" REOPENED=""
 		for A in "${W[@]:1}"; do
-			case "$A" in saver) SAVER=1 ;; *) DISP="$A" ;; esac
+			case "$A" in saver) SAVER=1 ;; reopened) REOPENED=1 ;; *) DISP="$A" ;; esac
 		done
 		# an app's id is its manifest's file name, which is also in its unit's name
 		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad app id"
 		if [ "$CMD" = app-start ]; then
-			app_start "$ID" "$DISP" "$SAVER"
+			app_start "$ID" "$DISP" "$SAVER" "$REOPENED"
 		fi
 		systemctl --no-block stop "sprite-app-$ID.service" 2>/dev/null
 		answer ok
