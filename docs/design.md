@@ -271,7 +271,14 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
   showing. A touch that starts there goes home. Apps shouldn't put controls in that strip.
 - **A release is held for 64 ms,** to merge the touchscreen's contact bounces during fast
   strokes. Motion carries on through that wait, so nothing visibly stops.
+- **While a slider is held, a release is held for 500 ms,** because a finger working a slider loses contact for up to about a third of a second at a time. A press back within 60 px up or down of where it left off carries on the same drag; anywhere else is a new touch.
+- **The bar reaches 16 px lower than it's drawn.** Taps aimed at the bar's 40 px icons often land just below them. A touch in the 16 px under the bar goes to the bar control above it, but only over page background (the touch lands on nothing, or on something at least a fifth of the screen wide and half its height), only when it's nearer the bar than to anything below, and not while a tile is lifted, a dialog is open or the screen is being calibrated. Pages sit above the bar in LVGL, so the bar's own click area can't reach down over them; Sprite moves the touch up instead (`bar_reach` in shell.c).
+- **A drag that starts on a slider stays on the slider** unless it's plainly vertical: it becomes a scroll only after 24 px up or down, and with twice as much up or down as sideways. Anywhere else, 12 px with more up or down than sideways is enough.
+- **A long press is 400 ms** (LVGL's default). Traced taps were mostly held for 90–300 ms; 600 ms was tried and felt too long.
+- **Taps stray very little.** Traced taps moved at most 6 px, so the 12 px before a page drag or scroll takes over leaves room, and the page turns and scrolls traced all moved 79 px or more.
+- **To see what touches became,** run with `SPRITE_TRACE_TOUCH=1`. Each touch on the shell's screens is logged with where it started, how long it was held, how far it strayed, the bounces bridged (and the longest gap), the object under it and what it became (tap, long press, slider, page turn, scroll, pull-down, lifted tile or nothing). Read them with `journalctl -t sprite | grep "touch on"`.
 - **No hover:** the touchscreen only reports while it's touched.
+- **Volume sliders land on levels the sound card really has.** The OpenFrame 1's built-in sound has 32 steps of 1.5 dB, which on the slider's scale (it follows how loud it sounds, like alsamixer) are off, then 18% to 100% in steps of 1% at the bottom to 6% at the top. A drag rounds to the next real level in the direction it's moving, judged from the level last asked for (or the current level, if something else changed it since). The label shows the real level as the finger moves, and the knob settles on it as the finger lifts, so nothing jumps afterwards.
 
 ## 11. Apps
 
