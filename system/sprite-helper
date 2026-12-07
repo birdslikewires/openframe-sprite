@@ -455,7 +455,11 @@ shop_job() {
 			shop_refresh >>"$SHOPDIR/log" 2>&1
 			shop_status running 5
 			# Nothing already installed may be taken away for it: an app's own packages are files only, but what it depends on comes from Debian, and could conflict with the system.
-			SIM=$(apt-get -s -q --no-install-recommends install "$PKG" 2>>"$SHOPDIR/log") || shop_fail "$(shop_reason)"
+			# Debian's lists may not be here at all: they're kept in memory (/var/lib/apt/lists is a tmpfs), so after a restart there are none till the night's update fetches them, and what an app needs from Debian can't be found. Fetched, and worked out again.
+			SIM=$(apt-get -s -q --no-install-recommends install "$PKG" 2>>"$SHOPDIR/log") || {
+				apt-get -q -o DPkg::Lock::Timeout=300 update >>"$SHOPDIR/log" 2>&1
+				SIM=$(apt-get -s -q --no-install-recommends install "$PKG" 2>>"$SHOPDIR/log") || shop_fail "$(shop_reason)"
+			}
 			grep -q '^Remv ' <<< "$SIM" && shop_fail "error: helper.shop_would_remove"
 			shop_status running 10
 			if ! shop_apt 10 100 install --no-install-recommends --no-remove "$PKG"; then
