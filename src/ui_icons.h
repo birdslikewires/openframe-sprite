@@ -25,3 +25,4 @@
 #define UI_ICON_FLASK_CONICAL "\xee\x83\x95"
 #define UI_ICON_AIRPLAY "\xee\x80\xb9"
 #define UI_ICON_RADIO "\xee\x85\x82"
+#define UI_ICON_BOOM_BOX "\xee\x93\xae"

@@ -21,6 +21,7 @@ static const struct { const char *name; uint32_t cp; } icon_names[] = {
 	{ "droplets", 0xe0b5 },
 	{ "flame", 0xe0d2 },
 	{ "radio", 0xe142 },
+	{ "boom-box", 0xe4ee },
 	{ "radio-tower", 0xe404 },
 	{ "antenna", 0xe4e2 },
 	{ "satellite", 0xe447 },

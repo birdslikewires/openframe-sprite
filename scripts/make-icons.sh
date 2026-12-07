@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 LUCIDE=1.72.0
 BRAND_BIG=48 # px: a brand's mark on the home screen's 88 px tiles (src/brand/README.md)
-UI_ICONS="volume-2 sun wifi refresh-cw info power monitor-off server microchip cpu memory-stick hard-drive network tv-minimal rectangle-horizontal pointer clock rotate-cw layout-grid package terminal clapperboard flask-conical airplay radio" # Settings' tabs, then About's details, then Now Playing's sources
+UI_ICONS="volume-2 sun wifi refresh-cw info power monitor-off server microchip cpu memory-stick hard-drive network tv-minimal rectangle-horizontal pointer clock rotate-cw layout-grid package terminal clapperboard flask-conical airplay radio boom-box" # Settings' tabs, then About's details, then Now Playing's sources
 # npm's published integrity for that version (npm view lucide-static@1.72.0 dist.integrity)
 LUCIDE_INTEGRITY=sha512-QhdZ60O7Zcs/e8gw40uMfEn055xZTHBZoNi0xb+/1R2dTd0v4FXS46VL6rKSwC+V92tLBiqsAbCcijy7Wy4j4w==
 

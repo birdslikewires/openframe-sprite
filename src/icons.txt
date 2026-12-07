@@ -10,7 +10,7 @@ clock alarm-clock timer hourglass calendar calendar-days bell
 sun moon cloud cloud-sun cloud-rain snowflake wind thermometer umbrella droplets flame
 
 # radio and sound
-radio radio-tower antenna satellite satellite-dish signal music list-music headphones podcast mic speaker
+radio boom-box radio-tower antenna satellite satellite-dish signal music list-music headphones podcast mic speaker
 volume-2 disc-3 guitar drum piano cassette-tape
 
 # pictures and video

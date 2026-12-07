@@ -81,7 +81,7 @@ static struct {
 	bool heartbeat;         // shairport-sync sends one while playing (phbt: its progress_interval), so silence means it's gone
 	char app[64];           // the app playing it (its id), or "" for AirPlay
 	char app_name[64];      // ... and its name, as its tile has it
-	bool app_radio;         // ... whose glyph is a radio's (Now Playing has that one, and AirPlay's, at its size)
+	const char *app_glyph;  // ... its glyph, if it's a radio or a boom box (Now Playing has those, and AirPlay's, at its size), else ""
 	char station[128];      // where the app's playing from (sprt name)
 } np;
 
@@ -194,7 +194,7 @@ static void drop_art(void) {
 static void clear_all(void) {
 	clear_track();
 	np.item[0] = np.app[0] = np.app_name[0] = np.station[0] = 0;
-	np.app_radio = false;
+	np.app_glyph = "";
 	np.heartbeat = false;
 	np.active = np.playing = false;
 	drop_art();
@@ -620,7 +620,7 @@ static void app_item(uint32_t code, const uint8_t *d, size_t n) {
 		if (np.active) clear_all(); // (AirPlay's, or another app's, gives way: whatever was shown goes)
 		snprintf(np.app, sizeof np.app, "%s", a->id);
 		snprintf(np.app_name, sizeof np.app_name, "%s", a->name);
-		np.app_radio = !strncmp(a->icon, "radio", 5);
+		np.app_glyph = !strcmp(a->icon, "boom-box") ? UI_ICON_BOOM_BOX : !strncmp(a->icon, "radio", 5) ? UI_ICON_RADIO : "";
 		np.active = true;
 		set_playing(true);
 		np.heartbeat = false;
@@ -840,7 +840,7 @@ static void np_fill(void) {
 	if (more[0]) snprintf(from, sizeof from, "%s  \xc2\xb7  %s", who, more);
 	else snprintf(from, sizeof from, "%s", who);
 	set_label(l_from, from);
-	set_label(l_glyph, np.app[0] ? (np.app_radio ? UI_ICON_RADIO : "") : UI_ICON_AIRPLAY);
+	set_label(l_glyph, np.app[0] ? np.app_glyph : UI_ICON_AIRPLAY);
 	set_label(l_title, np.title[0] ? np.title : np.app[0] ? (np.station[0] ? np.station : np.app_name) : STR_NOWPLAYING_AIRPLAY);
 	set_label(l_artist, np.artist);
 	set_label(l_album, np.album);
