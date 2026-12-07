@@ -867,6 +867,8 @@ static void update_waiting(int *pending, bool *failed) {
 	fclose(f);
 }
 
+static void bar_vol_place(void);
+
 static void update_net(lv_timer_t *t) {
 	struct sprite_net n;
 	sysinfo_net(&n);
@@ -900,16 +902,9 @@ static void update_net(lv_timer_t *t) {
 	} else {
 		lv_obj_add_flag(net_box, LV_OBJ_FLAG_HIDDEN);
 	}
-	// The speaker (bar_aud_update shows it), left of the network icons, or against the gear
+	// The music note (shell_nowplaying_changed shows it), left of the network icons, or against the gear
 	lv_obj_update_layout(net_box);
 	lv_obj_t *edge = shown ? net_box : NULL; // what the next thing leftwards goes against
-	if (aud_box && !lv_obj_has_flag(aud_box, LV_OBJ_FLAG_HIDDEN)) {
-		if (edge) lv_obj_align_to(aud_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
-		else lv_obj_align(aud_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
-		lv_obj_update_layout(aud_box);
-		edge = aud_box;
-	}
-	// ... and left of that, the music note (shell_nowplaying_changed shows it)
 	if (np_box && !lv_obj_has_flag(np_box, LV_OBJ_FLAG_HIDDEN)) {
 		if (edge) lv_obj_align_to(np_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
 		else lv_obj_align(np_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
@@ -917,7 +912,7 @@ static void update_net(lv_timer_t *t) {
 		edge = np_box;
 	}
 	// While updates are checked for, downloaded or installed: a spinner left of the network
-	// icons (opening Settings at Updates), so nobody's surprised it's busy, or switches it off
+	// icons and the note (opening Settings at Updates), so nobody's surprised it's busy, or switches it off
 	// without thinking.
 	enum upd_state us = update_state();
 	bool updating = us != UPD_IDLE;
@@ -943,8 +938,17 @@ static void update_net(lv_timer_t *t) {
 		if (edge) lv_obj_align_to(upd_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
 		else lv_obj_align(upd_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
 		lv_obj_remove_flag(upd_box, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_update_layout(upd_box);
+		edge = upd_box;
 	} else {
 		lv_obj_add_flag(upd_box, LV_OBJ_FLAG_HIDDEN);
+	}
+	// Last, the leftmost: the speaker (bar_aud_update shows it), as its volume slider opens leftwards
+	// from it over the bar's middle, and so covers none of the other icons
+	if (aud_box && !lv_obj_has_flag(aud_box, LV_OBJ_FLAG_HIDDEN)) {
+		if (edge) lv_obj_align_to(aud_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+		else lv_obj_align(aud_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
+		if (bar_vol && !lv_obj_has_flag(bar_vol, LV_OBJ_FLAG_HIDDEN)) bar_vol_place(); // (open as the speaker moved: still up to it)
 	}
 }
 
@@ -4121,10 +4125,8 @@ static void bar_aud_update(void) {
 	if (!aud_can_slide()) bar_vol_hide();
 }
 
-// The slider, from beyond the clock and date up to the speaker, at the volume now
-static void bar_vol_show(void) {
-	int v = audio_volume(aud_out, aud_mixer);
-	if (v >= 0) lv_slider_set_value(bar_vol_slider, v, LV_ANIM_OFF);
+// The slider, from beyond the clock and date up to the speaker
+static void bar_vol_place(void) {
 	lv_obj_update_layout(lv_obj_get_parent(bar_vol));
 	int x0 = lv_obj_get_x(bar_left) + lv_obj_get_width(bar_left) + 16, x1 = lv_obj_get_x(aud_box) - 4;
 	lv_obj_set_pos(bar_vol, x0, 0);
@@ -4133,6 +4135,13 @@ static void bar_vol_show(void) {
 	// here, not by a flex row, whose margins left the held knob clipped at the right end
 	lv_obj_set_width(bar_vol_slider, x1 - x0 - 2 * BAR_VOL_ROOM);
 	lv_obj_center(bar_vol_slider);
+}
+
+// ... opened, at the volume now
+static void bar_vol_show(void) {
+	int v = audio_volume(aud_out, aud_mixer);
+	if (v >= 0) lv_slider_set_value(bar_vol_slider, v, LV_ANIM_OFF);
+	bar_vol_place();
 	lv_obj_remove_flag(bar_vol, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(bar_vol);
 	bar_vol_later();

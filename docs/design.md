@@ -58,12 +58,14 @@ glyph). From left to right:
     −55, two from −67, one from −75, below that the dot alone;
   - **ethernet** while a cable is connected, faint until it has an address.
 
-  - **an update sign**, left of them all: a spinner while updates are checked for, downloaded
+  - **the music note**, left of them, while something's playing. It opens Now Playing.
+  - **an update sign**, left of those: a spinner while updates are checked for, downloaded
     or installed (in the background too, so it catches the eye), and a restart arrow once one
     needs a restart (until the unit's had it, at about 4am or when the owner chooses), with
     an exclamation mark inside when that restart will flash new firmware. It's drawn like the
     network icons (a ring with one arrowhead, roomy enough for the mark). It opens Settings
     at Updates, where "Restart now" is, and the firmware's explanation.
+  - **the speaker**, leftmost of all, while there's a sound card. Its waves follow the volume. It opens a volume slider in the bar itself, from beyond the date up to the speaker, or Settings at Audio when the OpenFrame doesn't set the volume (Direct to DAC). Being leftmost, the slider covers none of the other icons, and if one comes or goes while it's open, it moves with the speaker.
 
   Together the network icons are **one touch target**, the bar's height and as wide as the icons showing
   plus 8 px each side (so it meets the gear's box), lit white at 20% when pressed. It opens
