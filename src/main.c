@@ -900,6 +900,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		// contact bounce: the same stroke carrying on; past the plain bounce (a slider's longer
 		// hold), only near where it left off
 		if (t - S.release_time <= SPRITE_DEBOUNCE_MS || fabs(y - S.release_y) <= SPRITE_BRIDGE_PX) {
+			if (S.gesture == G_SHELL) shell_touch_bridged(t - S.release_time);
 			input_motion(x, y, t);
 			return;
 		}

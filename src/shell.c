@@ -110,6 +110,7 @@ static lv_obj_t *page_shop, *page_shopapp; // the Shop, and an app's page in it 
 enum { NETINFO_ETH, NETINFO_WIFI };
 static int netinfo_kind; // the interface page_netinfo is about: the row tapped
 static lv_obj_t *dots, *gear;         // page dots and the Settings gear, in the status bar
+static lv_obj_t *bar_obj;             // the status bar itself
 static int cur_page, n_pages;
 // Settings' tabs (see build_settings)
 #define RAIL_W 208
@@ -148,6 +149,7 @@ static int drag_x0, drag_y0;
 static bool drag_can_page;           // the touch began where a sideways drag turns pages
 static lv_obj_t *drag_scroll;        // ... or where an up/down drag scrolls this
 static bool drag_can_pull;           // ... or on the status bar, where a drag down brings the power pull-down
+static bool drag_slider;             // ... on a slider, which keeps a drag that wanders up or down (only a clearly upright one scrolls)
 static int scroll_y0, scroll_max;
 static void drag_input(int x, int y, bool pressed, bool was_pressed);
 #define PULL_OPEN_PX 56      // the power pull-down, let go further down than this (or flicked down), opens
@@ -277,6 +279,69 @@ static void hold_read(lv_timer_t *t) { lv_indev_read(indev); }
 static struct { double x, y, t; } smp[2];
 static int nsmp;
 
+// SPRITE_TRACE_TOUCH=1: each touch on the shell's own screens is logged as it ends, with how long it was held, how far it strayed from where it began, the contact bounces bridged in it (SPRITE_DEBOUNCE_MS), what LVGL had under it and what it became (a tap, a long press, a page turn, a scroll, the pull-down, a lifted tile, a slider's, or nothing), for finding the taps the panel loses. Read with journalctl -t sprite.
+static bool tt_on;
+static bool bar_reach(int x, int y);
+static struct {
+	int x0, y0, x1, y1, maxdx, maxdy, bridges, maxgap, drag;
+	double t0;
+	bool short_clicked, clicked, long_pressed, slider;
+	lv_area_t obj;
+	bool has_obj;
+	const char *where;
+} tt;
+static const char *tt_where(int y);
+
+static void tt_event(lv_event_t *e) {
+	switch (lv_event_get_code(e)) {
+	case LV_EVENT_PRESSED: {
+		lv_obj_t *o = lv_event_get_param(e);
+		if (o) { lv_obj_get_coords(o, &tt.obj); tt.has_obj = true; tt.slider = lv_obj_check_type(o, &lv_slider_class); }
+		break;
+	}
+	case LV_EVENT_SHORT_CLICKED: tt.short_clicked = true; break;
+	case LV_EVENT_CLICKED: tt.clicked = true; break;
+	case LV_EVENT_LONG_PRESSED: tt.long_pressed = true; break;
+	default: break;
+	}
+}
+
+void shell_touch_bridged(uint32_t gap_ms) {
+	if (!tt_on) return;
+	tt.bridges++;
+	if ((int)gap_ms > tt.maxgap) tt.maxgap = gap_ms;
+}
+
+static void tt_track(int x, int y, bool pressed, bool was_pressed) {
+	if (pressed && !was_pressed) {
+		memset(&tt, 0, sizeof tt);
+		tt.x0 = tt.x1 = x;
+		tt.y0 = tt.y1 = y;
+		tt.t0 = now_ms();
+		tt.where = tt_where(y);
+		return;
+	}
+	if (pressed) {
+		tt.x1 = x;
+		tt.y1 = y;
+		if (abs(x - tt.x0) > tt.maxdx) tt.maxdx = abs(x - tt.x0);
+		if (abs(y - tt.y0) > tt.maxdy) tt.maxdy = abs(y - tt.y0);
+	}
+	if (drag > DRAG_MAYBE) tt.drag = drag;
+}
+
+static void tt_end(void) {
+	static const char *drags[] = { "", "", "page turn", "scroll", "lifted tile", "pull-down" };
+	const char *became = tt.drag ? drags[tt.drag] : tt.slider ? "slider" : tt.long_pressed ? "long press" :
+			     tt.short_clicked || tt.clicked ? "tap" : "nothing";
+	char obj[64] = "nothing";
+	if (tt.has_obj) snprintf(obj, sizeof obj, "%dx%d at %d,%d", lv_area_get_width(&tt.obj),
+				 lv_area_get_height(&tt.obj), tt.obj.x1, tt.obj.y1);
+	fprintf(stderr, "sprite: touch on %s at %d,%d: %.0f ms, strayed %d,%d (ended %+d,%+d), %d bounce%s (longest %d ms), under it %s, became %s\n",
+		tt.where, tt.x0, tt.y0, now_ms() - tt.t0, tt.maxdx, tt.maxdy, tt.x1 - tt.x0, tt.y1 - tt.y0,
+		tt.bridges, tt.bridges == 1 ? "" : "s", tt.maxgap, obj, became);
+}
+
 void shell_pointer(int x, int y, bool pressed) {
 	if (cal_collecting) { // calibration takes the raw positions, not LVGL
 		if (pressed) { cal_sx += x; cal_sy += y; cal_n++; }
@@ -285,10 +350,17 @@ void shell_pointer(int x, int y, bool pressed) {
 	}
 	x = x < 0 ? 0 : x >= SPRITE_W ? SPRITE_W - 1 : x;
 	y = y < 0 ? 0 : y >= SPRITE_H ? SPRITE_H - 1 : y;
+	// a touch beginning just below the bar, over nothing but the page, is the bar's (bar_reach), moved up onto it for the whole stroke
+	static int reach_dy;
+	if (pressed && !ptr_pressed) reach_dy = bar_reach(x, y) ? BAR_H - 1 - y : 0;
+	y += reach_dy;
+	if (y < 0) y = 0;
+	if (!pressed) reach_dy = 0;
 	double now = now_ms();
 	// While dragging, the frames move things, from interpolated positions (shell_frame)
 	bool dragging = (drag == DRAG_PAGING || drag == DRAG_SCROLL || drag == DRAG_TILE) && pressed && ptr_pressed;
 	if (!dragging) drag_input(x, y, pressed, ptr_pressed);
+	if (tt_on) tt_track(x, y, pressed, ptr_pressed);
 	if (pressed && ptr_pressed) { // the finger moving: used by the next frames (shell_frame)
 		smp[0] = smp[1];
 		smp[1].x = x; smp[1].y = y; smp[1].t = now;
@@ -300,8 +372,10 @@ void shell_pointer(int x, int y, bool pressed) {
 	if (pressed) { smp[1].x = x; smp[1].y = y; smp[1].t = now; nsmp = 1; }
 	ptr_x = x;
 	ptr_y = y;
+	bool was_pressed = ptr_pressed;
 	ptr_pressed = pressed;
 	lv_indev_read(indev);
+	if (tt_on && was_pressed && !pressed) tt_end();
 	// LVGL reads input only when there is some (event mode), but a long press needs reading
 	// while the finger is still, so poll until it lifts.
 	if (pressed && !hold_timer) hold_timer = lv_timer_create(hold_read, 30, NULL);
@@ -887,7 +961,7 @@ static void bar_vol_pressed(lv_event_t *e);
 static void bar_vol_released(lv_event_t *e);
 
 static void build_bar(lv_obj_t *scr) {
-	lv_obj_t *bar = lv_obj_create(scr);
+	lv_obj_t *bar = bar_obj = lv_obj_create(scr);
 	lv_obj_remove_style_all(bar);
 	lv_obj_set_size(bar, SPRITE_W, BAR_H);
 	lv_obj_set_style_bg_color(bar, lv_color_hex(C_BAR), 0);
@@ -1109,6 +1183,34 @@ static void update_dots(void);
 static void entry_clear(void);
 
 static bool showing(lv_obj_t *page) { return page && !lv_obj_has_flag(page, LV_OBJ_FLAG_HIDDEN); }
+
+static bool top_layer_free(void);
+
+// The bar's targets reach BAR_REACH below it, where there's only the page's own background (no button, row or slider), as two taps aimed at its icons were traced landing just below them, on nothing. True for a touch beginning there, nearer the bar than anything below it, with one of the bar's targets above it.
+#define BAR_REACH 16
+static bool page_background(int x, int y) { // the page, or a panel on it: a fifth of the screen wide, half its height
+	lv_point_t p = { x, y };
+	lv_obj_t *o = lv_indev_search_obj(lv_screen_active(), &p);
+	return !o || (lv_obj_get_width(o) >= SPRITE_W / 5 && lv_obj_get_height(o) >= SPRITE_H / 2);
+}
+static bool bar_reach(int x, int y) {
+	if (y < BAR_H || y >= BAR_H + BAR_REACH || !top_layer_free() || drag == DRAG_TILE || cal) return false;
+	// (as far below as the bar is above, the background still: a control there is nearer)
+	if (!page_background(x, y) || !page_background(x, y + (y - BAR_H + 1))) return false;
+	lv_point_t on = { x, BAR_H - 1 };
+	lv_obj_t *target = lv_indev_search_obj(lv_screen_active(), &on);
+	for (lv_obj_t *o = target; o; o = lv_obj_get_parent(o))
+		if (o == bar_obj) return target != bar_obj;
+	return false;
+}
+
+static const char *tt_where(int y) {
+	if (!top_layer_free()) return "something over the screen";
+	if (y < BAR_H) return "the bar";
+	return showing(page_home) ? "home" : showing(page_settings) ? "Settings" : showing(page_wifi) ? "Wi-Fi" :
+	       showing(page_entry) ? "text entry" : showing(page_netinfo) ? "network details" :
+	       showing(page_news) ? "News" : showing(page_shop) ? "the Shop" : showing(page_shopapp) ? "a Shop app" : "elsewhere";
+}
 
 static void show_page(lv_obj_t *page) {
 	if (page != page_entry && showing(page_entry)) entry_clear(); // never leave a password lying about
@@ -1646,6 +1748,9 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 		drag_can_page = free && pager && !lv_obj_has_flag(page_home, LV_OBJ_FLAG_HIDDEN);
 		drag_scroll = free ? scrolling_screen() : NULL;
 		drag_can_pull = free && !bar_app && y < BAR_H;
+		lv_point_t p = { x, y };
+		lv_obj_t *o = drag_scroll ? lv_indev_search_obj(lv_screen_active(), &p) : NULL;
+		drag_slider = o && lv_obj_check_type(o, &lv_slider_class);
 		drag = ((drag_can_page || drag_scroll) && y >= BAR_H) || drag_can_pull ? DRAG_MAYBE : DRAG_NONE;
 		drag_x0 = x;
 		drag_y0 = y;
@@ -1674,7 +1779,8 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 			if (drag_can_page && abs(dx) >= PAGE_DRAG_START && abs(dx) >= abs(dy)) {
 				drag = DRAG_PAGING;
 				lv_anim_delete(strip, slide_exec);
-			} else if (drag_scroll && abs(dy) >= PAGE_DRAG_START && abs(dy) > abs(dx)) {
+			} else if (drag_scroll && (drag_slider ? abs(dy) >= 2 * PAGE_DRAG_START && abs(dy) > 2 * abs(dx)
+							       : abs(dy) >= PAGE_DRAG_START && abs(dy) > abs(dx))) {
 				drag = DRAG_SCROLL;
 				scroll_y0 = lv_obj_get_scroll_y(drag_scroll);
 				scroll_max = scroll_y0 + lv_obj_get_scroll_bottom(drag_scroll);
@@ -6666,6 +6772,8 @@ void shell_init(void *pixels) {
 	lv_indev_set_read_cb(indev, indev_read);
 	lv_indev_set_mode(indev, LV_INDEV_MODE_EVENT); // read when the compositor has input, not on a timer
 	lv_indev_set_scroll_limit(indev, 24); // above PAGE_DRAG_START: sprite's drags take over first
+	tt_on = getenv("SPRITE_TRACE_TOUCH") && atoi(getenv("SPRITE_TRACE_TOUCH"));
+	if (tt_on) lv_indev_add_event_cb(indev, tt_event, LV_EVENT_ALL, NULL);
 
 	lv_obj_t *scr = lv_screen_active();
 	lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);

@@ -48,10 +48,11 @@
 // and a press within it is taken as the same finger still moving.
 #define SPRITE_DEBOUNCE_MS 64
 // ... and while one of the shell's sliders is held, longer: a finger working one loses contact
-// for up to about a third of a second at a time, several times a second (traced on a unit).
+// for up to about a third of a second at a time, several times a second (traced on a unit,
+// with gaps of up to 356 ms in a later trace, SPRITE_TRACE_TOUCH, so there's room past that).
 // Past SPRITE_DEBOUNCE_MS, a press counts as the same stroke only within SPRITE_BRIDGE_PX up
 // or down of where it left off; anywhere else it's a new touch, the slider let go first.
-#define SPRITE_SLIDER_HOLD_MS 400
+#define SPRITE_SLIDER_HOLD_MS 500
 #define SPRITE_BRIDGE_PX 60
 
 struct sprite_view;
@@ -164,6 +165,7 @@ void shop_job_read(struct shop_job *j);
 // shell.c
 void shell_init(void *pixels);                // pixels: SPRITE_W x SPRITE_H XRGB8888
 void shell_pointer(int x, int y, bool pressed);
+void shell_touch_bridged(uint32_t gap_ms);  // a contact bounce bridged (SPRITE_TRACE_TOUCH)
 uint32_t shell_release_hold_ms(void);        // how long a lift is held before it's a release
 void shell_apps_changed(void);                // running state or list changed
 void shell_set_visible(bool visible);
