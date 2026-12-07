@@ -14,6 +14,17 @@
 // (abeg, aend), pauses (paus, pres, prsm) and the sender's name (snam) are "ssnc" items as well.
 // Anything on this OpenFrame could send to that port; the worst it could do is show the wrong
 // title, and everything read is checked against the datagram's length.
+//
+// An app that plays (Radio) sends the same items, in the same form, and says what it is first:
+// "sprt" srce, its id (its manifest's name), which starts its session, and shows the app's name
+// where AirPlay's would be. Then, as they change: "sprt" name, where it's playing from (a
+// station), "sprt" live (a live stream: no times), core minm, asar and asal, ssnc PICT, a
+// heartbeat (ssnc phbt) every few seconds while it plays, and ssnc aend as it stops. Now Playing
+// only shows things: an app's own screen has its controls. But Sprite tells it two things, to the
+// address its items come from, as "sprt" paus and "sprt" play: AirPlay has started, so stop for
+// now; and AirPlay's over (its session ended, 10 s after it stopped), so carry on. It's told
+// nothing more meanwhile, and what it sends is left aside, unless it starts again by itself (a
+// station chosen in it, while AirPlay plays: a finger on the app wins).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,7 +79,17 @@ static struct {
 	uint32_t stopped;       // lv_tick when it stopped playing (Paused shows only once it's lasted: a track change stops it for a moment)
 	uint32_t heard;         // lv_tick when anything last came
 	bool heartbeat;         // shairport-sync sends one while playing (phbt: its progress_interval), so silence means it's gone
+	char app[64];           // the app playing it (its id), or "" for AirPlay
+	char app_name[64];      // ... and its name, as its tile has it
+	bool app_radio;         // ... whose glyph is a radio's (Now Playing has that one, and AirPlay's, at its size)
+	char station[128];      // where the app's playing from (sprt name)
 } np;
+
+// The app that last said it was playing, and where it's told things: held, while AirPlay plays in its place
+static struct {
+	bool set, held;
+	struct sockaddr_in addr;
+} np_src;
 
 #define NP_PAUSED_MS 1500
 static bool np_log; // SPRITE_NP_LOG=1: each item that arrives, in the journal
@@ -172,7 +193,8 @@ static void drop_art(void) {
 
 static void clear_all(void) {
 	clear_track();
-	np.item[0] = 0;
+	np.item[0] = np.app[0] = np.app_name[0] = np.station[0] = 0;
+	np.app_radio = false;
 	np.heartbeat = false;
 	np.active = np.playing = false;
 	drop_art();
@@ -504,7 +526,8 @@ static bool keep_path(char *p, size_t n, const char *what) {
 
 static void session_keep(void) {
 	char p[256];
-	if (!np.active || !keep_path(p, sizeof p, "session")) return;
+	// (an app's isn't kept: apps stop as Sprite does)
+	if (!np.active || np.app[0] || !keep_path(p, sizeof p, "session")) return;
 	FILE *f = fopen(p, "w");
 	if (!f) return;
 	struct timespec now;
@@ -574,9 +597,50 @@ static void session_resume(void) {
 	shell_nowplaying_changed();
 }
 
+// Tells the app that's playing something (sprt paus, or play)
+static void tell_app(const char *what) {
+	uint8_t m[8];
+	memcpy(m, "sprt", 4);
+	memcpy(m + 4, what, 4);
+	if (np_log) fprintf(stderr, "sprite: now playing: telling the app %.4s\n", what);
+	sendto(np_fd, m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&np_src.addr, sizeof np_src.addr);
+}
+
+// An app's own items: which it is (its session starts), where it's playing from, and live
+static void app_item(uint32_t code, const uint8_t *d, size_t n) {
+	if (code == code4("srce")) {
+		char id[64];
+		set_str(id, sizeof id, d, n);
+		struct sprite_app *a = NULL;
+		for (int i = 0; i < apps_count() && !a; i++) {
+			struct sprite_app *x = apps_get(i);
+			if (!x->builtin && !x->hidden && !x->gone && !strcmp(x->id, id)) a = x;
+		}
+		if (!a) return; // (only an app that's installed: its name is what shows)
+		if (np.active) clear_all(); // (AirPlay's, or another app's, gives way: whatever was shown goes)
+		snprintf(np.app, sizeof np.app, "%s", a->id);
+		snprintf(np.app_name, sizeof np.app_name, "%s", a->name);
+		np.app_radio = !strncmp(a->icon, "radio", 5);
+		np.active = true;
+		set_playing(true);
+		np.heartbeat = false;
+	} else if (!np.app[0]) {
+		return; // (the rest only as part of an app's session)
+	} else if (code == code4("name")) {
+		set_str(np.station, sizeof np.station, d, n);
+	} else if (code == code4("live")) {
+		np.live = true;
+	} else {
+		return;
+	}
+	np_refresh();
+	shell_nowplaying_changed();
+}
+
 static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 	bool starts = false; // it says something's playing: a session starts, if one hasn't
 	np.heard = lv_tick_get();
+	if (type == code4("sprt")) { app_item(code, d, n); return; }
 	if (type == code4("ssnc") && code == code4("phbt")) {
 		np.heartbeat = true;
 		if (!np.active) session_resume(); // (Sprite started part way through)
@@ -650,14 +714,51 @@ static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 	session_keep();
 }
 
+// An item, from an app (from) or not (AirPlay): the hand-over between them, then the item
+static void deliver(uint32_t type, uint32_t code, const uint8_t *d, size_t n, bool from) {
+	bool srce = type == code4("sprt") && code == code4("srce");
+	if (from && np_src.held) {
+		if (!srce) return; // (stopped for AirPlay: anything still on its way)
+		np_src.held = false; // started again by itself, while AirPlay plays: its choice wins
+	}
+	// an app's items count only in its own session, which its srce starts (else a heartbeat would pick up AirPlay's, kept)
+	if (from && !srce && !np.app[0]) return;
+	if (!from && np.app[0]) {
+		bool begins = type == code4("ssnc") && (code == code4("abeg") || code == code4("pbeg"));
+		if (begins && np_src.set && !np_src.held) {
+			// AirPlay starts while an app plays: the app stops for it, and what it showed goes
+			tell_app("paus");
+			np_src.held = true;
+			clear_all();
+		} else if (!(type == code4("ssnc") && (code == code4("snam") || code == code4("disc") || code == code4("sdsc") || code == code4("odsc")))) {
+			return; // (AirPlay's own session, going on while the app's shows (a finger on the app won): not shown over it. Who's connected, and how, still kept)
+		}
+	} else if (!from && np_src.held && type == code4("ssnc") && code == code4("aend")) {
+		item(type, code, d, n);
+		np_src.held = false;
+		tell_app("play"); // (it says it's playing again itself: a session of its own)
+		return;
+	}
+	item(type, code, d, n);
+}
+
 static int np_readable(int fd, uint32_t mask, void *data) {
 	static uint8_t pkt[65536];
 	// (a few at a time: the event loop comes back while there's more, and the screen's drawn between)
 	for (int i = 0; i < 64; i++) {
-		ssize_t r = recv(fd, pkt, sizeof pkt, MSG_DONTWAIT);
+		struct sockaddr_in sa;
+		socklen_t sl = sizeof sa;
+		ssize_t r = recvfrom(fd, pkt, sizeof pkt, MSG_DONTWAIT, (struct sockaddr *)&sa, &sl);
 		if (r < 0) break;
 		if (r < 8) continue;
 		uint32_t type = be32(pkt), code = be32(pkt + 4);
+		// an app saying what it is: where it's told things from now on (its items are known by that address)
+		if (type == code4("sprt") && code == code4("srce") && sl == sizeof sa && sa.sin_family == AF_INET) {
+			if (!np_src.set || np_src.addr.sin_port != sa.sin_port || np_src.addr.sin_addr.s_addr != sa.sin_addr.s_addr) np_src.held = false;
+			np_src.addr = sa;
+			np_src.set = true;
+		}
+		bool from = np_src.set && sl == sizeof sa && sa.sin_port == np_src.addr.sin_port && sa.sin_addr.s_addr == np_src.addr.sin_addr.s_addr;
 		if (type == code4("ssnc") && code == code4("chnk")) {
 			if (r < 24) continue;
 			uint32_t ix = be32(pkt + 8), count = be32(pkt + 12), ct = be32(pkt + 16), cc = be32(pkt + 20);
@@ -673,18 +774,18 @@ static int np_readable(int fd, uint32_t mask, void *data) {
 			chunk_len += len;
 			if (++chunk_next == chunk_count) {
 				chunk_ok = false;
-				item(chunk_type, chunk_code, chunk_buf, chunk_len);
+				deliver(chunk_type, chunk_code, chunk_buf, chunk_len, from);
 			}
 			continue;
 		}
-		item(type, code, pkt + 8, r - 8);
+		deliver(type, code, pkt + 8, r - 8, from);
 	}
 	return 0;
 }
 
 /* ---- the screen ---- */
 
-static lv_obj_t *scr, *art_box, *art_img, *art_none, *src_row, *l_from, *l_title, *l_artist, *l_album, *bar, *l_el, *l_left, *l_paused;
+static lv_obj_t *scr, *art_box, *art_img, *art_none, *src_row, *l_glyph, *l_from, *l_title, *l_artist, *l_album, *bar, *l_el, *l_left, *l_paused;
 static lv_timer_t *tick;
 
 static void fmt_time(char *o, size_t n, double s) {
@@ -732,12 +833,15 @@ static void np_tick(lv_timer_t *t) {
 
 static void np_fill(void) {
 	// where it's from, by its glyph: AirPlay's, with the sender's name (or AirPlay's, unknown), and the playlist, if there's room (else it's cut short)
+	// an app's: its glyph (a radio's, or none), its name, and the station, unless that's the title already
 	char from[300];
-	const char *who = np.sender[0] ? np.sender : STR_NOWPLAYING_AIRPLAY;
-	if (np.playlist[0]) snprintf(from, sizeof from, "%s  \xc2\xb7  %s", who, np.playlist);
+	const char *who = np.app[0] ? np.app_name : np.sender[0] ? np.sender : STR_NOWPLAYING_AIRPLAY;
+	const char *more = np.app[0] ? (np.title[0] ? np.station : "") : np.playlist;
+	if (more[0]) snprintf(from, sizeof from, "%s  \xc2\xb7  %s", who, more);
 	else snprintf(from, sizeof from, "%s", who);
 	set_label(l_from, from);
-	set_label(l_title, np.title[0] ? np.title : STR_NOWPLAYING_AIRPLAY);
+	set_label(l_glyph, np.app[0] ? (np.app_radio ? UI_ICON_RADIO : "") : UI_ICON_AIRPLAY);
+	set_label(l_title, np.title[0] ? np.title : np.app[0] ? (np.station[0] ? np.station : np.app_name) : STR_NOWPLAYING_AIRPLAY);
 	set_label(l_artist, np.artist);
 	set_label(l_album, np.album);
 	if (np.art) {
@@ -824,10 +928,10 @@ static void np_build(void) {
 	lv_obj_set_flex_align(src_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(src_row, 7, 0);
 	lv_obj_remove_flag(src_row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_t *glyph = lv_label_create(src_row);
-	lv_label_set_text(glyph, UI_ICON_AIRPLAY);
-	lv_obj_set_style_text_font(glyph, &sprite_ui_16, 0);
-	lv_obj_set_style_text_color(glyph, lv_color_hex(C_NP_DIM), 0);
+	l_glyph = lv_label_create(src_row);
+	lv_label_set_text(l_glyph, UI_ICON_AIRPLAY);
+	lv_obj_set_style_text_font(l_glyph, &sprite_ui_16, 0);
+	lv_obj_set_style_text_color(l_glyph, lv_color_hex(C_NP_DIM), 0);
 	l_from = lv_label_create(src_row);
 	lv_obj_set_style_text_font(l_from, &sprite_text_14, 0);
 	lv_obj_set_style_text_color(l_from, lv_color_hex(C_NP_DIM), 0);
@@ -972,6 +1076,11 @@ static void np_watch(lv_timer_t *t) {
 	if (np.playing ? !(np.heartbeat && quiet > 30000) : quiet <= 60000) return;
 	if (np_log) fprintf(stderr, "sprite: now playing: nothing for %u s: the session's over\n", quiet / 1000);
 	clear_all();
+	// (AirPlay's, gone without a word, with an app waiting for it to finish: it carries on)
+	if (np_src.held) {
+		np_src.held = false;
+		tell_app("play");
+	}
 	np_refresh();
 	shell_nowplaying_changed();
 }
@@ -982,7 +1091,7 @@ static void np_watch(lv_timer_t *t) {
 bool nowplaying_format(char *o, size_t n, int mixed, void (*rate)(int, char *, size_t)) {
 	char codec[16];
 	int in = 0, out = 0;
-	if (!np.active || sscanf(np.in_fmt, "%15[^/]/%d", codec, &in) != 2 || in <= 0) return false;
+	if (!np.active || np.app[0] || sscanf(np.in_fmt, "%15[^/]/%d", codec, &in) != 2 || in <= 0) return false;
 	if (np.out_fmt[0]) sscanf(np.out_fmt, "%d", &out);
 	if (mixed > 0) out = mixed;
 	char a[16], b[16];

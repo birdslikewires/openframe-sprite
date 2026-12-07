@@ -182,7 +182,7 @@ void screensaver_build(void);
 void screensaver_start(void);
 void screensaver_stop(void);
 bool screensaver_active(void);
-// nowplaying.c: Now Playing, what a service is playing (Shairport Sync's metadata), full screen
+// nowplaying.c: Now Playing, what a service or an app is playing (Shairport Sync's metadata, or a radio's), full screen
 void nowplaying_init(void);
 bool nowplaying_active(void);                 // something's playing (or paused, in a session)
 bool nowplaying_shown(void);
