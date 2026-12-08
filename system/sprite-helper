@@ -26,6 +26,7 @@
 ##    update-check          look for updates now, without installing (answers at once; the state says when it's done)
 ##    update-now            install what's waiting now, as the night would
 ##    update-time <HH:00>   when the updates install (and restart, if one needs it), once a day: of-update set-time, into OF-BOOT/settings/updates.txt
+##    update-auto <yes|no>  whether updates are looked for and installed by themselves at that time: of-update set-auto, into updates.txt (no: only when asked, with Check now or Update now)
 ##    backlight-settings    automatic brightness's limits (of-backlight settings: min=, max=, off_below=), then "ok"
 ##    backlight-set <min> <max> <off_below> change them in OF-BOOT/settings/backlight.txt (of-backlight set)
 ##    update-news           what's new in OpenBeak's waiting updates, as of-update news prints it (part= and news= lines), then "ok"
@@ -963,6 +964,13 @@ case "$CMD" in
 		grep -q "set-time" /usr/local/sbin/of-update 2>/dev/null ||
 			answer "error: helper.update_time_needs_update"
 		/usr/local/sbin/of-update set-time "$ARG" >/dev/null 2>&1 || answer "error: helper.time_not_saved"
+		answer ok
+		;;
+	update-auto)
+		[[ "$ARG" =~ ^(yes|no)$ ]] || answer "error: update-auto yes|no"
+		grep -q "set-auto" /usr/local/sbin/of-update 2>/dev/null ||
+			answer "error: helper.update_auto_needs_update"
+		/usr/local/sbin/of-update set-auto "$ARG" >/dev/null 2>&1 || answer "error: helper.update_auto_not_saved"
 		answer ok
 		;;
 	backlight-settings)

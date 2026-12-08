@@ -579,6 +579,19 @@ static void colour_row(lv_obj_t *parent, int place, int which) {
 	lv_obj_add_event_cb(s, colour_released, LV_EVENT_PRESS_LOST, (void *)(intptr_t)which);
 	colour_sl[place][which] = s;
 }
+static void show_if(lv_obj_t *o, bool show);
+static lv_obj_t *upd_auto_sw, *upd_time_row, *upd_time_note, *upd_auto_note;
+// Automatic updates (of-update status automatic=): on, the update time and its note show; off, a note that nothing's looked for unasked
+static void upd_auto_set(bool on) {
+	if (!upd_auto_sw) return;
+	if (on != lv_obj_has_state(upd_auto_sw, LV_STATE_CHECKED)) {
+		if (on) lv_obj_add_state(upd_auto_sw, LV_STATE_CHECKED);
+		else lv_obj_remove_state(upd_auto_sw, LV_STATE_CHECKED);
+	}
+	show_if(upd_time_row, on);
+	show_if(upd_time_note, on);
+	show_if(upd_auto_note, !on);
+}
 static int upd_hour = 3;          // when the OpenFrame updates (of-update status time=); 03:00 until it says
 static void upd_hour_set(int h);
 static lv_timer_t *clock_timer;
@@ -4859,6 +4872,7 @@ static void upd_status_done(char *reply, void *data) {
 		else if (!strncmp(l, "checked=", 8)) checked = atol(l + 8);
 		else if (!strncmp(l, "pending=", 8)) pending = atoi(l + 8);
 		else if (!strncmp(l, "time=", 5)) upd_hour_set(atoi(l + 5));
+		else if (!strncmp(l, "automatic=", 10)) upd_auto_set(strcmp(l + 10, "no") != 0);
 	}
 	bool idle = !strcmp(state, "idle"), needs_restart = !strcmp(restart, "yes"), failed = !strcmp(result, "failed");
 	if (upd_requested) {
@@ -4946,18 +4960,6 @@ static void upd_status_done(char *reply, void *data) {
 	upd_bar_show(progress);
 	upd_steps_show(stage, !strcmp(kind, "check"));
 	upd_show_list(items, idle && needs_restart ? 0 : n_items, !strcmp(firmware, "pending"));
-	// A list older than six hours is looked at again as the tab shows it (a check, no more).
-	static time_t auto_asked;
-	time_t now = time(NULL);
-	if (idle && checked && now - checked > 6 * 3600 && now - auto_asked > 600 && settings_tab == TAB_UPDATES && showing(page_settings)) {
-		auto_asked = now;
-		set_text(upd_status_label, STR_UPD_CHECKING);
-		set_text(upd_detail_label, "");
-		upd_busy(true);
-		upd_requested = now;
-		helper_request("update-check\n", upd_started, NULL);
-		return;
-	}
 	upd_busy(!idle);
 	if (!idle) return;
 	// After an update that didn't work, its button again, to try again: with nothing waiting
@@ -4983,6 +4985,21 @@ static void upd_started(char *reply, void *data) {
 	}
 	upd_refresh();
 	update_net(NULL); // the bar's spinner now, not at its next look
+}
+
+// The Automatic updates switch: into updates.txt through the helper (of-update set-auto); back as it was if that fails
+static void upd_auto_done(char *reply, void *data) {
+	bool on = (intptr_t)data;
+	const char *st = reply ? helper_reply_status(reply) : "error: helper.not_running";
+	if (strcmp(st, "ok")) {
+		upd_auto_set(!on);
+		late_dialog(STR_UPD_AUTO_NOT_CHANGED, reason_text(st));
+	}
+}
+static void upd_auto_switched(lv_event_t *e) {
+	bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	upd_auto_set(on);
+	helper_request(on ? "update-auto yes\n" : "update-auto no\n", upd_auto_done, (void *)(intptr_t)on);
 }
 
 static void upd_check_clicked(lv_event_t *e) {
@@ -6192,7 +6209,9 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_pad_hor(upd_list, LIST_ROW_PAD, 0);
 	lv_obj_add_flag(upd_list, LV_OBJ_FLAG_HIDDEN);
 	section(pu, STR_UPD_HEAD_SCHEDULE);
-	lv_obj_t *tr = lv_obj_create(pu); // the update time, opening upd_time_clicked's picker
+	// Automatic updates: on until of-update's status says otherwise (upd_auto_set)
+	upd_auto_sw = lv_obj_get_child(switch_row(pu, STR_UPD_AUTO, true, upd_auto_switched), 1);
+	lv_obj_t *tr = upd_time_row = lv_obj_create(pu); // the update time, opening upd_time_clicked's picker
 	lv_obj_remove_style_all(tr);
 	lv_obj_set_flex_flow(tr, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(tr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -6207,12 +6226,16 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(upd_time_label, &lv_font_montserrat_16, 0);
 	upd_hour_set(upd_hour);
 	row_pressable(tr, upd_time_clicked, NULL);
-	lv_obj_t *uh = lv_label_create(pu);
-	lv_label_set_text(uh, STR_UPD_TIME_NOTE);
-	lv_obj_set_width(uh, LV_PCT(100));
-	lv_obj_set_style_margin_top(uh, HINT_GAP, 0);
-	lv_obj_set_style_text_font(uh, &lv_font_montserrat_16, 0);
-	lv_obj_set_style_text_color(uh, lv_color_hex(C_DIM), 0);
+	for (int i = 0; i < 2; i++) { // under them: the time's note while they're on, and while they're off, what that means
+		lv_obj_t *uh = lv_label_create(pu);
+		lv_label_set_text(uh, i ? STR_UPD_AUTO_OFF : STR_UPD_TIME_NOTE);
+		lv_obj_set_width(uh, LV_PCT(100));
+		lv_obj_set_style_margin_top(uh, HINT_GAP, 0);
+		lv_obj_set_style_text_font(uh, &lv_font_montserrat_16, 0);
+		lv_obj_set_style_text_color(uh, lv_color_hex(C_DIM), 0);
+		*(i ? &upd_auto_note : &upd_time_note) = uh;
+	}
+	upd_auto_set(true);
 
 	// About
 	lv_obj_t *pa = settings_panel_new(TAB_ABOUT);

@@ -562,6 +562,12 @@ upd.part.resampler = Resampler
 upd.part.kernel = Kernel
 # Heading
 upd.head.schedule = SCHEDULE
+# A switch, first under it
+upd.auto = Automatic updates
+# Under it when it's off, in place of the time and its note
+upd.auto.off = Turned off, the OpenFrame only looks for updates when you tap Check now, so security fixes won't arrive until you do.
+# Title, if the switch couldn't be changed
+upd.auto.not_changed = Automatic updates weren't changed
 # A row, and the title of its question
 upd.time = Update time
 # Under it
@@ -680,9 +686,9 @@ erase.failed = The OpenFrame wasn't erased
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = This software sends occasional messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages are device information only, including the OpenFrame model, firmware chip health, how much free space is available, and whether updates have failed or completed.
+info.ping = This software communicates with the update servers at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages describe the device only, not you, nor anything about your network. Please read our privacy policy at birdslikewires.net/privacy
 info.ping.switch = Send these messages
-info.ping.off = Turned off, the OpenFrame sends none. Software updates still arrive, but firmware updates are held, and we can't see this OpenFrame if you ask for help.
+info.ping.off = When turned off, the OpenFrame stops communicating with the update server operated by BirdsLikeWires. Software updates via GitHub still arrive, but firmware updates are disabled.
 
 # The open source software the OpenFrame system is built on, at the foot of About, with a button that lists their licences
 oss.head = OPEN SOURCE
@@ -837,6 +843,8 @@ helper.update_not_started = The update didn't start.
 helper.check_not_started = The check didn't start.
 helper.update_time_needs_update = This system's updates can't be moved yet (its openframe-scripts is too old).
 helper.time_not_saved = The time couldn't be saved.
+helper.update_auto_needs_update = Automatic updates can't be turned off yet. Please tap Update now first.
+helper.update_auto_not_saved = The setting couldn't be saved.
 helper.no_brightness = No brightness settings here.
 helper.brightness_needs_update = This system's brightness limits can't be changed yet (its openframe-scripts is too old).
 helper.brightness_not_saved = The brightness settings couldn't be saved.
@@ -854,7 +862,7 @@ helper.shop_failed = Something went wrong along the way.
 helper.firmware_nothing = There's nothing to do for the firmware now.
 helper.firmware_failed_before = An earlier update of the firmware didn't work, so we won't try again.
 helper.firmware_not_marked = The update couldn't be prepared.
-helper.firmware_held = Firmware updates are off while the check-in messages are.
+helper.firmware_held = Firmware updates are off while communication with the update server is disabled.
 helper.firmware_not_sent = We couldn't send it. Check that the OpenFrame is connected to the internet, and try again later.
 # When Sprite can't reach its helper at all
 helper.not_running = The OpenFrame's helper isn't running.
@@ -882,7 +890,7 @@ firmware.not_sent.offline = Check that the OpenFrame is connected to the interne
 firmware.dismiss = Dismiss
 # About's Firmware line tapped while the check-in messages are off
 firmware.held.title = Firmware updates are off
-firmware.held.body = Firmware updates need the check-in messages, so we can tell if an update goes wrong. To allow them, turn on Send these messages under Information.
+firmware.held.body = Firmware updates need access to the server, so we can tell if an update goes wrong. To allow them, turn on the switch under the Information section.
 firmware.later.title = Firmware update
 firmware.later.body = You can find the update offer again in Settings, under the About tab. Scroll down to Firmware and tap the line.
 
