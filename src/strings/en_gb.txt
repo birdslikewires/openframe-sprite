@@ -575,8 +575,8 @@ upd.sprite_updated = The interface has been updated
 # Toast. %s is the version
 upd.sprite_is_now = The interface is now %s
 # Under that title. %s is the version
-upd.sprite_restarts = Version %s. It restarts in a moment, and carries on where it was.
-upd.sprite_restarts.nover = It restarts in a moment, and carries on where it was.
+upd.sprite_restarts = Version %s. Restarting in a moment.
+upd.sprite_restarts.nover = Restarting in a moment.
 
 ## About
 
@@ -658,7 +658,7 @@ about.test.off = Released updates only
 about.test.not_changed = Testing wasn't changed
 # Heading
 erase.head = ERASE
-erase.note = Remove all personal information, settings and apps. Installed updates and touch calibration are kept, and everything else goes.
+erase.note = Remove all personal information, settings, and apps. Only installed software updates and calibration settings are kept.
 # Button, and in the question
 erase.button = Erase everything
 # Title
@@ -678,7 +678,7 @@ erase.failed = The OpenFrame wasn't erased
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = OpenFrame devices send occasional check-in messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, whether they're able to accept updates, and whether those updates have reached them. This "ping" includes only device information, including the OpenFrame model, firmware chip health, whether a kernel update has ever failed, and how full are the memory and storage.
+info.ping = This software sends occasional messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages are device information only, including the OpenFrame model, firmware chip health, how much free space is available, and whether updates have failed or completed.
 
 ## Power
 # Drawn down from the status bar, which has Screen off, Restart and Power off
