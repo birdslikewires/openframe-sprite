@@ -495,7 +495,7 @@ enum fw_offer { FW_NONE, FW_UPDATE, FW_UNKNOWN };
 static enum fw_offer fw_offer;
 static bool fw_dismissed;
 static char fw_name[48];   // About's Firmware line when the firmware doesn't say (stock firmware has no SMBIOS)
-static lv_obj_t *fw_box, *ab_fw_warn;
+static lv_obj_t *fw_box, *ab_fw_offer;
 static void fw_status_done(char *reply, void *data);
 static void fw_offer_open(void);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
@@ -1198,7 +1198,7 @@ static void build_bar(lv_obj_t *scr) {
 	lv_obj_set_style_arc_color(usp, lv_color_hex(C_TEXT), LV_PART_INDICATOR);
 	lv_obj_add_flag(upd_box, LV_OBJ_FLAG_HIDDEN);
 
-	// The firmware offer's warning (Lucide's triangle-alert), opening the offer
+	// The firmware offer (Lucide's microchip, white as the bar's other icons: it's optional, not a warning), opening the offer
 	fw_box = lv_obj_create(bar);
 	lv_obj_remove_style_all(fw_box);
 	lv_obj_set_size(fw_box, 24 + 2 * NET_PAD, BAR_H);
@@ -1209,9 +1209,9 @@ static void build_bar(lv_obj_t *scr) {
 	rounded(fw_box);
 	lv_obj_add_event_cb(fw_box, fw_box_clicked, LV_EVENT_CLICKED, NULL);
 	lv_obj_t *fwl = lv_label_create(fw_box);
-	lv_label_set_text(fwl, UI_ICON_TRIANGLE_ALERT);
+	lv_label_set_text(fwl, UI_ICON_MICROCHIP);
 	lv_obj_set_style_text_font(fwl, &sprite_ui_24, 0);
-	lv_obj_set_style_text_color(fwl, lv_color_hex(C_WARN), 0);
+	lv_obj_set_style_text_color(fwl, lv_color_hex(C_TEXT), 0);
 	lv_obj_center(fwl);
 	lv_obj_add_flag(fw_box, LV_OBJ_FLAG_HIDDEN);
 
@@ -5722,12 +5722,12 @@ static void about_build(lv_obj_t *parent) {
 	}
 	lv_obj_add_flag(about_row[AB_SYSTEM], LV_OBJ_FLAG_CLICKABLE); // (the taps above)
 	lv_obj_add_event_cb(about_row[AB_SYSTEM], about_system_tapped, LV_EVENT_CLICKED, NULL);
-	// the firmware offer's warning, after the firmware's name; the line opens the offer
-	ab_fw_warn = lv_label_create(about_row[AB_FIRMWARE]);
-	lv_label_set_text(ab_fw_warn, UI_ICON_TRIANGLE_ALERT);
-	lv_obj_set_style_text_font(ab_fw_warn, &sprite_ui_24, 0);
-	lv_obj_set_style_text_color(ab_fw_warn, lv_color_hex(C_WARN), 0);
-	lv_obj_add_flag(ab_fw_warn, LV_OBJ_FLAG_HIDDEN);
+	// the firmware offer, in our blue after the firmware's name (Update, or Send a copy); the line opens the offer
+	ab_fw_offer = lv_label_create(about_row[AB_FIRMWARE]);
+	lv_obj_set_style_text_font(ab_fw_offer, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(ab_fw_offer, lv_color_hex(C_ACCENT), 0);
+	lv_obj_set_style_pad_left(ab_fw_offer, 10, 0);
+	lv_obj_add_flag(ab_fw_offer, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_add_flag(about_row[AB_FIRMWARE], LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(about_row[AB_FIRMWARE], about_firmware_tapped, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_flag(about_row[AB_TEST], LV_OBJ_FLAG_CLICKABLE); // (showing only on a test unit)
@@ -5747,7 +5747,8 @@ static void about_show(void) {
 		[AB_SPRITE] = a.sprite, [AB_SYSTEM] = a.system, [AB_KERNEL] = a.kernel,
 		[AB_CRYSTALHD] = a.crystalhd, [AB_TEST] = a.test_unit ? STR_ABOUT_TEST_UNIT : "",
 	};
-	show_if(ab_fw_warn, fw_offer != FW_NONE);
+	if (fw_offer != FW_NONE) lv_label_set_text(ab_fw_offer, fw_offer == FW_UPDATE ? STR_ABOUT_FIRMWARE_OFFER_UPDATE : STR_ABOUT_FIRMWARE_OFFER_SEND);
+	show_if(ab_fw_offer, fw_offer != FW_NONE);
 	// a hairline under each row but the last showing in its card; a group with none showing goes, heading and all
 	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
 		lv_obj_t *last = NULL;

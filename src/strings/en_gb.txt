@@ -608,6 +608,9 @@ about.firmware = %s %s
 about.firmware.stock = Stock (%s)
 # ... and when we don't recognise it
 about.firmware.unknown = Not recognised
+# After the firmware, in blue, while the firmware offer stands (tapping the line opens it): an update we can make, or a copy we'd like
+about.firmware.offer.update = Update
+about.firmware.offer.send = Send a copy
 # Processor: %s the chip (Intel Atom Z520), %s its speed in GHz
 about.cpu = %s, %s GHz
 # Memory: %ld free, %ld in all, in MB
