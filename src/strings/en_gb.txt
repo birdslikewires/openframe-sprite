@@ -85,13 +85,13 @@ app.window = Window %d
 app.didnt_open = %s didn't open
 
 ## The Shop
-# Where apps and screensavers are installed from. Nothing in it costs anything, so its buttons say Get, never Buy.
+# Where apps and screensavers are installed from. Nothing in it costs anything to install, so its buttons say Get, never Buy (an app may need another service's account or subscription, which its page says).
 
 # The Shop's tabs
 shop.tab.apps = Apps
 shop.tab.installed = Installed
 # At the top of the Apps tab
-shop.free_note = Everything here is free. The apps are made by other people, and the "shop" brings them to the OpenFrame.
+shop.free_note = Everything here is free to install, though a few apps need an account or a subscription with another service. Each app is made by its own team, who are responsible for it.
 # Headings in the Apps tab, when it has more than one kind (apps, games, services, screensavers)
 shop.head.apps = APPS
 shop.head.games = GAMES
@@ -565,7 +565,7 @@ upd.head.schedule = SCHEDULE
 # A switch, first under it
 upd.auto = Automatic updates
 # Under it when it's off, in place of the time and its note
-upd.auto.off = Turned off, the OpenFrame only looks for updates when you tap Check now, so security fixes won't arrive until you do.
+upd.auto.off = While turned off, the OpenFrame only sees updates after you tap the Check now button. Security fixes won't arrive unless you do this. Leaving automatic mode turned on is recommended.
 # Title, if the switch couldn't be changed
 upd.auto.not_changed = Automatic updates weren't changed
 # A row, and the title of its question
@@ -579,10 +579,10 @@ upd.time.not_changed = The time wasn't changed
 # Title once the interface (Sprite) has updated itself
 upd.sprite_updated = The interface has been updated
 # Toast. %s is the version
-upd.sprite_is_now = The interface is now %s
+upd.sprite_is_now = The interface is now version %s
 # Under that title. %s is the version
-upd.sprite_restarts = Version %s. Restarting in a moment.
-upd.sprite_restarts.nover = Restarting in a moment.
+upd.sprite_restarts = Version %s. Restarting...
+upd.sprite_restarts.nover = Restarting...
 
 ## About
 
