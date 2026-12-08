@@ -5614,7 +5614,11 @@ static void fw_apply(lv_event_t *e) {
 static void fw_send_done(char *reply, void *data) {
 	const char *st = reply ? helper_reply_status(reply) : "error: helper.not_running";
 	if (strcmp(st, "ok")) {
-		late_dialog(STR_FIRMWARE_NOT_SENT, reason_text(st));
+		// the offer stands: where to find it again, after a word about the connection when the server wasn't reached
+		static char body[320];
+		bool offline = !strcmp(st, "error: helper.firmware_not_sent");
+		snprintf(body, sizeof body, "%s%s%s", offline ? STR_FIRMWARE_NOT_SENT_OFFLINE : "", offline ? " " : "", STR_FIRMWARE_NOT_SENT_BODY);
+		late_dialog(STR_FIRMWARE_NOT_SENT, body);
 		return;
 	}
 	fw_offer = FW_NONE;

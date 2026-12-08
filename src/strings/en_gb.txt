@@ -848,24 +848,27 @@ helper.not_running = The OpenFrame's helper isn't running.
 
 
 ## The firmware offer
-# With stock firmware, or an older release of ours: a warning in the status bar and on About's Firmware line, which open this
+# With stock firmware, or an older release of ours: a microchip in the status bar and Update on About's Firmware line, which open this
 firmware.update.title = Firmware update available
-firmware.update.body = Our firmware starts the OpenFrame faster, runs the screen at 60 Hz and works with more USB drives. When you tap Apply, we restart and update the firmware. The screen shows the progress for a minute or two, and then we restart once more. Please don't power off!
+firmware.update.body = This firmware update starts the OpenFrame faster, configures the screen refresh rate correctly, and is compatible with modern USB drives. Tap the Apply button to restart and update.
 firmware.apply = Apply
 firmware.restarting = Restarting to update the firmware...
 firmware.not_applied = The firmware wasn't updated
 # With firmware we don't recognise: the owner can send us a copy
 firmware.unknown.title = Firmware not recognised
-firmware.unknown.body = We don't recognise this OpenFrame's firmware yet, so we can't update it. If you send us a copy, we'll look at adding it. It's a 1 MB file, and it only goes to BirdsLikeWires.
+firmware.unknown.body = This OpenFrame has firmware we don't recognise, so we can't safely update it. If you would like to send a copy to the update server, it can be checked to see whether the changes can be applied. It's a 1 MB file.
 firmware.send = Send a copy
 firmware.sending = Sending a copy of the firmware...
 firmware.sent.title = Thank you
-firmware.sent.body = We've received the copy. If we can add this firmware, an update will offer it here.
-firmware.not_sent = The copy wasn't sent
+firmware.sent.body = The firmware has been received. If support is added, a future update will offer it.
+firmware.not_sent = Nothing uploaded
+# ... and what then: the offer stands, so where to find it (after the line below when it couldn't reach the server)
+firmware.not_sent.body = You can find the upload option again in Settings, under the About tab.
+firmware.not_sent.offline = Check that the OpenFrame is connected to the internet.
 # Either, put aside for now
 firmware.dismiss = Dismiss
-firmware.later.title = Firmware
-firmware.later.body = You can find this again in Settings, under About. Scroll to Firmware and tap that line.
+firmware.later.title = Firmware update
+firmware.later.body = You can find the update offer again in Settings, under the About tab. Scroll down to Firmware and tap the line.
 
 
 ## Now Playing
