@@ -13,7 +13,10 @@ Shipped with it, under /opt/sprite, built from Debian Trixie's sources without M
   sdl12-compat 1.2 (zlib), lib/libSDL-1.2.so.0
 Built into sprite:
   LVGL 9.3 (MIT), https://lvgl.io
-  Lucide 0.460 (ISC), https://lucide.dev: the tile icons, as glyphs in a font
+  QR Code generator library (MIT), Copyright Project Nayuki,
+    https://www.nayuki.io/page/qr-code-generator-library: in LVGL, drawing the Shop's QR codes
+  Lucide 1.72.0 (ISC), https://lucide.dev: the tile icons, as glyphs in a font (some derived
+    from Feather, MIT, Copyright Cole Bemis)
   The TRMNL glyph (TRMNL Holdings LLC, https://trmnl.com/brand): the TRMNL app's tile icon,
     in the same font, used with TRMNL's permission. TRMNL is their trademark.
   Montserrat Medium (SIL Open Font License 1.1), Copyright 2011 The Montserrat Project

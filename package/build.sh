@@ -44,6 +44,7 @@ find "$pkg$P" -type f \( -name '*.so*' -o -perm -u+x \) ! -name sprite-helper ! 
     printf '\n\n==== %s ====\n\n' "$l"; cat "$P/share/licences/$l"
   done
   printf '\n\n==== lvgl ====\n\n'; cat third_party/lvgl/LICENCE.txt
+  printf '\n\n==== qrcodegen (in LVGL) ====\n\n'; cat third_party/lvgl/src/libs/qrcode/LICENSE.txt
   printf '\n\n==== lucide ====\n\n'; cat src/icons-lucide-LICENSE
   printf '\n\n==== Montserrat and Font Awesome Free 5 (fonts) ====\n\n'; cat package/licences/OFL-1.1.txt
 } > "$pkg/usr/share/doc/$PKGNAME/copyright"

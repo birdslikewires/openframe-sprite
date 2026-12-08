@@ -1548,6 +1548,25 @@ static void late_dialog(const char *title, const char *body) {
 	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
 }
 
+// The open source licences (About's foot): the list, scrolling in a card of its own, as the full texts are in /usr/share/doc
+static void oss_open(lv_event_t *e) {
+	lv_obj_t *card = dialog_open(NULL, STR_OSS_TITLE, NULL, true);
+	lv_obj_set_width(card, 680);
+	lv_obj_t *box = lv_obj_create(card);
+	lv_obj_remove_style_all(box);
+	lv_obj_set_size(box, LV_PCT(100), 250);
+	lv_obj_set_scroll_dir(box, LV_DIR_VER);
+	lv_obj_set_scrollbar_mode(box, LV_SCROLLBAR_MODE_AUTO);
+	lv_obj_t *l = lv_label_create(box);
+	lv_label_set_text(l, STR_OSS_LIST);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l, LV_PCT(100));
+	lv_obj_set_style_text_font(l, &pkg_font_16, 0); // (its middle dots aren't in LVGL's Montserrat)
+	lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
+	lv_obj_set_style_text_line_space(l, 6, 0);
+	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+}
+
 static void sheet_dismiss(void) {
 	if (!sheet) return;
 	dialog_close();
@@ -6212,6 +6231,14 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_width(tl, LV_PCT(100));
 	lv_obj_set_style_text_font(tl, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(tl, lv_color_hex(C_DIM), 0);
+	// Open source: what it's built on, and a button listing their licences (oss_open)
+	section(pa, STR_OSS_HEAD);
+	lv_obj_t *ol = lv_label_create(pa);
+	lv_label_set_text(ol, STR_OSS_NOTE);
+	lv_obj_set_width(ol, LV_PCT(100));
+	lv_obj_set_style_text_font(ol, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(ol, lv_color_hex(C_DIM), 0);
+	button(button_row(pa), STR_OSS_BUTTON, BUTTON_OTHER, oss_open, NULL);
 
 	// Services: apps that run in the background (kind=service), each switched on or off
 	services_build(settings_panel_new(TAB_SERVICES));

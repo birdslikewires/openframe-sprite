@@ -680,6 +680,14 @@ info.head = INFORMATION
 # Under it, what sprite-ping sends
 info.ping = This software sends occasional messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages are device information only, including the OpenFrame model, firmware chip health, how much free space is available, and whether updates have failed or completed.
 
+# The open source software the OpenFrame is built on, at the foot of About, with a button that lists their licences
+oss.head = OPEN SOURCE
+oss.note = The OpenFrame is built on open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons.
+oss.button = Licences
+oss.title = Open source licences
+# One line each: what it is, its licence, whose it is. Each licence's full text is in /usr/share/doc on the OpenFrame (the package's copyright file).
+oss.list = The OpenFrame's interface · GNU General Public License 3 or later · BirdsLikeWires\nLinux · GNU General Public License 2\nDebian · each part under its own licence\nLVGL · MIT License · LVGL Kft\nwlroots · MIT License · the wlroots contributors\nXwayland · MIT License · the X.Org Foundation and others\nSDL and sdl12-compat · zlib License · Sam Lantinga\nLucide icons · ISC License · Lucide Icons and Contributors, some from Feather (MIT License, Cole Bemis)\nMontserrat · SIL Open Font License 1.1 · the Montserrat Project Authors\nFont Awesome Free 5 · SIL Open Font License 1.1 and Creative Commons Attribution 4.0 · Fonticons, Inc.\nQR Code generator · MIT License · Project Nayuki\n\nEach licence's full text is on the OpenFrame, in /usr/share/doc. Apps from the Shop show their own licences on their pages there.
+
 ## Power
 # Drawn down from the status bar, which has Screen off, Restart and Power off
 
