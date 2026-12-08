@@ -581,6 +581,9 @@ static void colour_row(lv_obj_t *parent, int place, int which) {
 }
 static void show_if(lv_obj_t *o, bool show);
 static lv_obj_t *upd_auto_sw, *upd_time_row, *upd_time_note, *upd_auto_note;
+// The switch's changes, counted as each is asked for and as each is done: a status asked for before the latest of those (upd_refresh passes the count) may say what the setting was before it, so its automatic= is left alone, as it is while a change is being saved.
+static intptr_t upd_auto_seq;
+static bool upd_auto_saving;
 // Automatic updates (of-update status automatic=): on, the update time and its note show; off, a note that nothing's looked for unasked
 static void upd_auto_set(bool on) {
 	if (!upd_auto_sw) return;
@@ -4872,7 +4875,7 @@ static void upd_status_done(char *reply, void *data) {
 		else if (!strncmp(l, "checked=", 8)) checked = atol(l + 8);
 		else if (!strncmp(l, "pending=", 8)) pending = atoi(l + 8);
 		else if (!strncmp(l, "time=", 5)) upd_hour_set(atoi(l + 5));
-		else if (!strncmp(l, "automatic=", 10)) upd_auto_set(strcmp(l + 10, "no") != 0);
+		else if (!strncmp(l, "automatic=", 10) && !upd_auto_saving && (intptr_t)data == upd_auto_seq) upd_auto_set(strcmp(l + 10, "no") != 0);
 	}
 	bool idle = !strcmp(state, "idle"), needs_restart = !strcmp(restart, "yes"), failed = !strcmp(result, "failed");
 	if (upd_requested) {
@@ -4974,7 +4977,7 @@ static void upd_status_done(char *reply, void *data) {
 static void upd_refresh(void) {
 	if (!upd_status_label || upd_asking) return;
 	upd_asking = true;
-	helper_request("update-status\n", upd_status_done, NULL);
+	helper_request("update-status\n", upd_status_done, (void *)upd_auto_seq);
 }
 
 static void upd_started(char *reply, void *data) {
@@ -4991,6 +4994,8 @@ static void upd_started(char *reply, void *data) {
 static void upd_auto_done(char *reply, void *data) {
 	bool on = (intptr_t)data;
 	const char *st = reply ? helper_reply_status(reply) : "error: helper.not_running";
+	upd_auto_saving = false;
+	upd_auto_seq++;
 	if (strcmp(st, "ok")) {
 		upd_auto_set(!on);
 		late_dialog(STR_UPD_AUTO_NOT_CHANGED, reason_text(st));
@@ -4999,6 +5004,8 @@ static void upd_auto_done(char *reply, void *data) {
 static void upd_auto_switched(lv_event_t *e) {
 	bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
 	upd_auto_set(on);
+	upd_auto_saving = true;
+	upd_auto_seq++;
 	helper_request(on ? "update-auto yes\n" : "update-auto no\n", upd_auto_done, (void *)(intptr_t)on);
 }
 
