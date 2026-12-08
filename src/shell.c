@@ -4310,10 +4310,11 @@ static time_t upd_requested;
 static void show_if(lv_obj_t *o, bool show);
 static char upd_listed[2048]; // what the list shows now, to redraw it only when that changes
 
-// A part of the OpenFrame tier, by what it is, for its small print.
+// A part of the OpenFrame tier, by what it is, for its small print. openframe-sprite-support is
+// built with openframe-scripts, at its version, and always goes in with it, so it's System too.
 static const char *upd_part(const char *pkg) {
 	if (!strcmp(pkg, "openframe-sprite")) return STR_UPD_PART_SPRITE;
-	if (!strcmp(pkg, "openframe-scripts")) return STR_UPD_PART_SYSTEM;
+	if (!strcmp(pkg, "openframe-scripts") || !strcmp(pkg, "openframe-sprite-support")) return STR_UPD_PART_SYSTEM;
 	if (!strcmp(pkg, "openframe-crystalhd")) return STR_UPD_PART_CRYSTALHD;
 	if (!strcmp(pkg, "openframe-resampler")) return STR_UPD_PART_RESAMPLER;
 	if (!strncmp(pkg, "linux-image-", 12)) return STR_UPD_PART_KERNEL;
@@ -4341,6 +4342,12 @@ static lv_obj_t *upd_small(const char *text) {
 }
 
 static const char *no_epoch(const char *v) { const char *c = strchr(v, ':'); return c ? c + 1 : v; }
+
+// openframe-sprite-support listed with openframe-scripts: left to System's row (see upd_part),
+// rather than a second System at the same version. scripts_listed: openframe-scripts is there.
+static bool upd_folded(const char *pkg, bool scripts_listed) {
+	return scripts_listed && !strcmp(pkg, "openframe-sprite-support");
+}
 
 // A row of the list: a name, and on the right what it brings (or a tick once it's in).
 static lv_obj_t *upd_row(const char *name, const char *what, bool done) {
@@ -4384,12 +4391,14 @@ static void news_done(char *reply, void *data) {
 	char *save = NULL;
 	for (char *l = strtok_r(reply, "\n", &save); l && n < 256; l = strtok_r(NULL, "\n", &save))
 		snprintf(lines[n++], sizeof lines[0], "%s", l);
-	bool any = false;
+	bool any = false, scripts_listed = false;
+	for (int i = 0; i < n; i++) scripts_listed |= !strncmp(lines[i], "part=openframe-scripts ", 23);
 	for (int i = 0; i < n; i++) {
 		char pkg[64], ver[48], tier[12];
 		if (strncmp(lines[i], "part=", 5) || sscanf(lines[i] + 5, "%63s %47s %11s", pkg, ver, tier) != 3) continue;
 		if (strcmp(news_which, "openframe") && strcmp(news_which, "firmware") ? strcmp(pkg, news_which) : strcmp(tier, news_which)) continue;
 		if (!strncmp(pkg, "linux-image-openframe-", 22)) continue; // the kernel's metapackage
+		if (upd_folded(pkg, scripts_listed)) continue;
 		any = true;
 		char head[128], up[64];
 		const char *name = strcmp(tier, "openframe") ? (strcmp(tier, "firmware") ? (strncmp(pkg, "ofapp-", 6) ? pkg : upd_app_name(pkg)) : STR_UPD_FIRMWARE) : upd_part(pkg);
@@ -4462,12 +4471,15 @@ static void build_news(lv_obj_t *scr) {
 // pending= counts packages (a new kernel is two). *done: the rows that are in.
 static int upd_rows(char items[][96], int n, int *done) {
 	int rows = 0, in_rows = 0, deb = 0, deb_in = 0;
+	bool scripts_listed = false;
+	for (int i = 0; i < n; i++) scripts_listed |= !strncmp(items[i], "openframe-scripts ", 18);
 	for (int i = 0; i < n; i++) {
 		char p[64], v[48], tier[12];
 		int in = 0;
 		if (sscanf(items[i], "%63s %47s %11s %d", p, v, tier, &in) < 4) continue;
 		if (!strcmp(tier, "debian")) { deb++; deb_in += in == 1; continue; }
 		if (!strcmp(tier, "openframe") && !strncmp(p, "linux-image-openframe-", 22)) continue;
+		if (upd_folded(p, scripts_listed)) continue;
 		if (strcmp(tier, "firmware") && strcmp(tier, "openframe") && strcmp(tier, "apps")) continue;
 		rows++;
 		in_rows += in == 1 && strcmp(tier, "firmware"); // (firmware: flashed at the restart)
@@ -4523,12 +4535,21 @@ static void upd_show_list(char items[][96], int n, bool firmware_pending) {
 	// and its notes behind the chevron
 	static char part_pkgs[8][64]; // what their rows open (the list is redrawn, these stay)
 	int n_parts = 0;
+	// (System's row ticked once openframe-sprite-support, folded into it, is in as well)
+	bool scripts_listed = false;
+	int support_done = 1;
+	for (int i = 0; i < m; i++) {
+		scripts_listed |= !strcmp(it[i].pkg, "openframe-scripts");
+		if (!strcmp(it[i].pkg, "openframe-sprite-support")) support_done = it[i].done;
+	}
 	for (int i = 0; i < m && n_parts < 8; i++) {
 		if (strcmp(it[i].tier, "openframe")) continue;
 		if (!strncmp(it[i].pkg, "linux-image-openframe-", 22)) continue; // the kernel's metapackage
+		if (upd_folded(it[i].pkg, scripts_listed)) continue;
 		if (!n_parts) section(upd_list, STR_UPD_HEAD_OPENFRAME);
 		snprintf(part_pkgs[n_parts], sizeof part_pkgs[0], "%.63s", it[i].pkg);
-		row_pressable(upd_row(upd_part(it[i].pkg), no_epoch(it[i].ver), it[i].done), news_open, part_pkgs[n_parts++]);
+		int done = it[i].done == 1 && !strcmp(it[i].pkg, "openframe-scripts") && support_done != 1 ? 0 : it[i].done;
+		row_pressable(upd_row(upd_part(it[i].pkg), no_epoch(it[i].ver), done), news_open, part_pkgs[n_parts++]);
 	}
 	// apps
 	bool apps = false;
