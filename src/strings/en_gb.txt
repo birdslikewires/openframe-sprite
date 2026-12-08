@@ -727,6 +727,14 @@ services.failed = Stopped by a problem
 services.web = Set up %s from a phone or computer, at
 # Title, when the switch didn't take
 services.not_changed = The service wasn't changed
+# A service's settings, from the cog beside its switch. Button that closes them
+services.done = Done
+# What a name left empty is: the OpenFrame's own. %s is that name
+services.own_name = %s, as named in About
+# Under the field for such a name, if the service says nothing more
+services.own_name.hint = Leave it empty to use the OpenFrame's name
+# Toast, when a setting's been changed
+services.saved = Saved
 
 # Heading, under the services, for the music they can play
 music.head = MUSIC

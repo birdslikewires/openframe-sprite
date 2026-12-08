@@ -2969,7 +2969,7 @@ static lv_obj_t *list_page(lv_obj_t *scr) {
 #define WIFI_TROUBLE_AFTER_MS 6000 // ignore "trouble" this soon: it may be the old network's
 #define WIFI_RESCAN_MS 30000       // a list older than this is looked for again on opening
 
-enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD };
+enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD, ENTRY_OPTION };
 static void open_entry(enum entry_mode mode, const char *ssid);
 
 static lv_obj_t *wifi_detail_label, *wifi_forget_btn;     // in Settings (and wifi_status_label)
@@ -3366,6 +3366,7 @@ static void entry_validate(void) {
 		ok = lead && n <= 200 && sep && sep > a + 2 && sep[1];
 	}
 	if (entry_mode == ENTRY_SHARE_USER || entry_mode == ENTRY_SHARE_PASSWORD) ok = n <= 128; // none: a guest share
+	if (entry_mode == ENTRY_OPTION) ok = true; // (its length held by the field; none: the option's own default)
 	if (ok) lv_obj_remove_state(entry_go, LV_STATE_DISABLED);
 	else lv_obj_add_state(entry_go, LV_STATE_DISABLED);
 }
@@ -3414,6 +3415,8 @@ static void ssh_set_now(const char *password);
 static void name_set_now(const char *name);
 static char share_addr[208], share_user[136];
 static void share_add_now(const char *password);
+static void svc_opt_save(const char *text);
+static char entry_opt_label[64], entry_opt_hint[256]; // a service's typed option: its name, and the note under the field
 
 static void entry_go_clicked(lv_event_t *e) {
 	if (lv_obj_has_state(entry_go, LV_STATE_DISABLED)) return;
@@ -3438,6 +3441,7 @@ static void entry_go_clicked(lv_event_t *e) {
 	if (entry_mode == ENTRY_SHARE_PASSWORD) { share_add_now(lv_textarea_get_text(entry_ta)); return; }
 	if (entry_mode == ENTRY_SSH) ssh_set_now(lv_textarea_get_text(entry_ta));
 	else if (entry_mode == ENTRY_DEVNAME) name_set_now(lv_textarea_get_text(entry_ta));
+	else if (entry_mode == ENTRY_OPTION) svc_opt_save(lv_textarea_get_text(entry_ta));
 	else wifi_join_now(entry_ssid, lv_textarea_get_text(entry_ta)); // leaving the screen clears it
 }
 
@@ -3456,6 +3460,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	else if (mode == ENTRY_DEVNAME) snprintf(t, sizeof t, STR_ENTRY_DEVICE_NAME);
 	else if (mode == ENTRY_SHARE) snprintf(t, sizeof t, STR_ENTRY_SHARE);
 	else if (mode == ENTRY_SHARE_USER) snprintf(t, sizeof t, STR_ENTRY_SHARE_USER);
+	else if (mode == ENTRY_OPTION) snprintf(t, sizeof t, "%s", entry_opt_label);
 	else snprintf(t, sizeof t, STR_ENTRY_PASSWORD_FOR, ssid);
 	lv_label_set_text(entry_title, t);
 	lv_label_set_text(entry_hint, mode == ENTRY_NAME ? STR_ENTRY_NETWORK_NAME_HINT
@@ -3465,13 +3470,14 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 				      : mode == ENTRY_SHARE ? STR_ENTRY_SHARE_HINT
 				      : mode == ENTRY_SHARE_USER ? STR_ENTRY_SHARE_USER_HINT
 				      : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_SHARE_PASSWORD_HINT
+				      : mode == ENTRY_OPTION ? entry_opt_hint
 								    : STR_ENTRY_PASSWORD_HINT);
-	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER; // what's typed is shown
+	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_OPTION; // what's typed is shown
 	lv_label_set_text(lv_obj_get_child(entry_go, 0), mode == ENTRY_NAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER ? STR_ENTRY_NEXT
 							 : mode == ENTRY_SSH ? STR_ENTRY_SET
-							 : mode == ENTRY_DEVNAME ? STR_COMMON_SAVE
+							 : mode == ENTRY_DEVNAME || mode == ENTRY_OPTION ? STR_COMMON_SAVE
 							 : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_ADD : STR_WIFI_CONNECT);
-	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode >= ENTRY_SHARE_USER ? 128 : 64);
+	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? 40 : mode >= ENTRY_SHARE_USER ? 128 : 64);
 	lv_textarea_set_password_mode(entry_ta, !plain);
 	if (plain) lv_obj_add_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_remove_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
@@ -3490,7 +3496,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	show_page(page_entry);
 	if (from_settings) lv_label_set_text(bar_title, STR_TITLE_SETTINGS);
 	entry_clear();
-	if (mode == ENTRY_DEVNAME) lv_textarea_set_text(entry_ta, ssid); // the name it has, to change
+	if (mode == ENTRY_DEVNAME || mode == ENTRY_OPTION) lv_textarea_set_text(entry_ta, ssid); // what it is now, to change
 	entry_validate();
 }
 
@@ -3546,7 +3552,9 @@ static void build_entry(lv_obj_t *scr) {
 	lv_obj_add_event_cb(entry_ta, entry_changed, LV_EVENT_VALUE_CHANGED, NULL);
 	rounded(entry_ta);
 	entry_hint = lv_label_create(page_entry);
-	lv_obj_set_style_text_font(entry_hint, &lv_font_montserrat_14, 0);
+	lv_label_set_long_mode(entry_hint, LV_LABEL_LONG_WRAP); // (a service's note for its option may take two lines)
+	lv_obj_set_width(entry_hint, SPRITE_W - 2 * CONTENT_X - 2);
+	lv_obj_set_style_text_font(entry_hint, &pkg_font_14, 0);
 	lv_obj_set_style_text_color(entry_hint, lv_color_hex(C_DIM), 0);
 	lv_obj_set_pos(entry_hint, CONTENT_X + 2, fy + BUTTON_H + HINT_GAP);
 
@@ -6941,6 +6949,139 @@ static void svc_switch_changed(lv_event_t *e) {
 
 static void svc_shop_clicked(lv_event_t *e) { shop_open(); }
 
+/* A service's settings: its options (manifest: option.<name>=, as an app's), from the cog beside
+   its switch. A switch each, as an app's sheet has, and a row for one that's typed, which opens
+   the keyboard; Save there comes back to Services. The helper starts a running service again
+   with each change. */
+
+static char svc_opts_id[64]; // the service whose settings are showing, or being typed
+static int svc_opts_i;        // and the option being typed
+
+static struct sprite_app *svc_app(const char *id) {
+	for (int i = 0; i < apps_count(); i++) {
+		struct sprite_app *a = apps_get(i);
+		if (a->service && !a->gone && !strcmp(a->id, id)) return a;
+	}
+	return NULL;
+}
+
+// The OpenFrame's name, as a service would use it for a name left empty: OpenFrame for one never named
+static void svc_own_name(char *o, size_t n) {
+	char name[96], host[72];
+	sysinfo_name(name, sizeof name, host, sizeof host);
+	snprintf(o, n, "%s", strcmp(name, "openframe") ? name : "OpenFrame");
+}
+
+static void svc_opt_switch(lv_event_t *e) {
+	struct sprite_app *a = svc_app(svc_opts_id);
+	if (a) apps_set_option(a, (int)(intptr_t)lv_event_get_user_data(e), lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void svc_opt_type(lv_event_t *e) {
+	struct sprite_app *a = svc_app(svc_opts_id);
+	int i = (int)(intptr_t)lv_event_get_user_data(e);
+	dialog_close();
+	if (!a || i >= a->n_options) return;
+	svc_opts_i = i;
+	const struct sprite_app_option *o = &a->options[i];
+	snprintf(entry_opt_label, sizeof entry_opt_label, "%s", o->label);
+	snprintf(entry_opt_hint, sizeof entry_opt_hint, "%s", o->note[0] ? o->note : o->own_name ? STR_SERVICES_OWN_NAME_HINT : "");
+	char v[128];
+	snprintf(v, sizeof v, "%s", apps_option_text(a, i));
+	if (!v[0] && o->own_name) svc_own_name(v, sizeof v); // the name it has, to change
+	open_entry(ENTRY_OPTION, v);
+}
+
+static void svc_opt_save(const char *text) {
+	char v[128], own[96];
+	while (*text == ' ') text++; // spaces at either end are no part of it
+	snprintf(v, sizeof v, "%s", text);
+	for (size_t l = strlen(v); l && v[l - 1] == ' '; l--) v[l - 1] = 0;
+	show_page(page_settings);
+	struct sprite_app *a = svc_app(svc_opts_id);
+	if (!a || svc_opts_i >= a->n_options) return;
+	// the OpenFrame's own name, as it was: kept empty, so it carries on following the OpenFrame's name
+	svc_own_name(own, sizeof own);
+	if (a->options[svc_opts_i].own_name && !strcmp(v, own)) v[0] = 0;
+	if (strcmp(v, apps_option_text(a, svc_opts_i))) {
+		apps_set_option_text(a, svc_opts_i, v);
+		show_toast(STR_SERVICES_SAVED, 2500);
+	}
+}
+
+// A typed option's row: its name, what it is now under it, and a chevron
+static void svc_opt_row(lv_obj_t *card, const struct sprite_app *a, int i) {
+	const struct sprite_app_option *o = &a->options[i];
+	lv_obj_t *r = lv_obj_create(card);
+	lv_obj_remove_style_all(r);
+	lv_obj_set_size(r, DIALOG_MIN_W - 2 * DIALOG_PAD + 2 * LIST_ROW_PAD, LV_SIZE_CONTENT);
+	lv_obj_set_style_translate_x(r, -LIST_ROW_PAD, 0);
+	lv_obj_set_style_pad_hor(r, LIST_ROW_PAD, 0);
+	lv_obj_set_style_pad_ver(r, 8, 0);
+	lv_obj_set_style_margin_ver(r, -8, 0); // (the padding is the highlight's, not a gap)
+	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(r, 12, 0);
+	lv_obj_set_style_bg_color(r, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(r, LV_OPA_20, LV_STATE_PRESSED);
+	lv_obj_set_style_radius(r, 12, 0);
+	lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(r, svc_opt_type, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+	lv_obj_t *text = lv_obj_create(r);
+	lv_obj_remove_style_all(text);
+	lv_obj_set_height(text, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(text, 1);
+	lv_obj_set_flex_flow(text, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(text, HINT_GAP, 0);
+	lv_obj_remove_flag(text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *l1 = lv_label_create(text);
+	lv_label_set_text(l1, o->label);
+	lv_label_set_long_mode(l1, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l1, LV_PCT(100));
+	lv_obj_set_style_text_font(l1, &pkg_font_20, 0);
+	lv_obj_set_style_text_color(l1, lv_color_hex(C_TEXT), 0);
+	char v[192];
+	const char *set = apps_option_text(a, i);
+	if (set[0]) snprintf(v, sizeof v, "%s", set);
+	else if (o->own_name) {
+		char own[96];
+		svc_own_name(own, sizeof own);
+		snprintf(v, sizeof v, STR_SERVICES_OWN_NAME, own);
+	} else snprintf(v, sizeof v, "%s", STR_COMMON_NONE);
+	lv_obj_t *l2 = lv_label_create(text);
+	lv_label_set_text(l2, v);
+	lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l2, LV_PCT(100));
+	lv_obj_set_style_text_font(l2, &pkg_font_16, 0);
+	lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
+	lv_obj_t *box = lv_obj_create(r);
+	lv_obj_remove_style_all(box);
+	lv_obj_set_size(box, 32, 32);
+	lv_obj_set_style_bg_color(box, lv_color_hex(C_ACCENT), 0);
+	lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+	lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	rounded(box);
+	lv_obj_t *c = lv_label_create(box);
+	lv_label_set_text(c, LV_SYMBOL_RIGHT);
+	lv_obj_set_style_text_font(c, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(c, lv_color_white(), 0);
+	lv_obj_center(c);
+}
+
+static void svc_cog_clicked(lv_event_t *e) {
+	const struct sprite_app *a = lv_event_get_user_data(e);
+	snprintf(svc_opts_id, sizeof svc_opts_id, "%s", a->id);
+	lv_obj_t *card = dialog_open(NULL, a->name, NULL, true);
+	lv_obj_set_style_text_font(lv_obj_get_child(card, 0), &pkg_font_28, 0); // its title, the service's name
+	for (int i = 0; i < a->n_options; i++) {
+		if (a->options[i].text) svc_opt_row(card, a, i);
+		else sheet_switch(card, a->options[i].label, a->options[i].note, apps_option(a, i), svc_opt_switch, (void *)(intptr_t)i);
+	}
+	dialog_button(card, STR_SERVICES_DONE, BUTTON_MAIN, dialog_cancel, NULL);
+	sprite_lvgl_kick();
+}
+
 static void svc_row(lv_obj_t *panel, struct sprite_app *a, const struct svc_state *st, const char *ip) {
 	lv_obj_t *card = lv_obj_create(panel);
 	lv_obj_remove_style_all(card);
@@ -6979,6 +7120,11 @@ static void svc_row(lv_obj_t *panel, struct sprite_app *a, const struct svc_stat
 	svc_text(t, sizeof t, st);
 	lv_obj_t *line = shop_text(col, t, &lv_font_montserrat_16, st && !strcmp(st->state, "failed") ? C_WARN : C_DIM);
 	if (n_svc_lines < SVC_MAX) { svc_lines[n_svc_lines].label = line; svc_lines[n_svc_lines++].app = a; }
+	if (a->n_options) { // its settings
+		lv_obj_t *cog = button(r, LV_SYMBOL_SETTINGS, BUTTON_OTHER, svc_cog_clicked, a);
+		lv_obj_set_size(cog, BUTTON_H, BUTTON_H);
+		rounded(cog);
+	}
 	lv_obj_t *sw = lv_switch_create(r);
 	lv_obj_set_size(sw, 72, 38);
 	if (!st || st->on) lv_obj_add_state(sw, LV_STATE_CHECKED);

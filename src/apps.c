@@ -23,6 +23,8 @@
 //   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)
 //   option.remote.off=-e -1                    (arguments the helper adds to exec= while it's off, or .on= while it's on)
 //                        set in settings/interface.txt as app.<id>.<name>=on|off)
+//   option.name.type=name   (typed, not a switch: text, or name, for a name that's the OpenFrame's own while it's empty; a service's
+//                        only for now, in its settings in Services; given to it as SPRITE_OPTION_NAME, and not at all while empty)
 // Comments go on lines of their own.
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -104,6 +106,7 @@ static void manifest_option(struct sprite_app *a, const char *k, const char *v) 
 	if (!dot) snprintf(o->label, sizeof o->label, "%s", v);
 	else if (!strcmp(dot, ".note")) snprintf(o->note, sizeof o->note, "%s", v);
 	else if (!strcmp(dot, ".default")) o->on_default = !strcmp(v, "on");
+	else if (!strcmp(dot, ".type")) { o->own_name = !strcmp(v, "name"); o->text = o->own_name || !strcmp(v, "text"); }
 }
 
 // A manifest, read into a (its id from the file's name). False if it can't be read or has nothing to run.
@@ -141,11 +144,11 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 	}
 	fclose(f);
 	if (!a->name[0]) memcpy(a->name, a->id, sizeof a->name < sizeof a->id ? sizeof a->name : sizeof a->id);
-	int n = 0; // an option with no label (only its arguments, say) isn't one
+	int n = 0; // an option with no label (only its arguments, say) isn't one; nor is a typed one of an app's, whose sheet has only switches (typed options are a service's, for now)
 	for (int i = 0; i < a->n_options; i++)
-		if (a->options[i].label[0]) a->options[n++] = a->options[i];
+		if (a->options[i].label[0] && (a->service || !a->options[i].text)) a->options[n++] = a->options[i];
 	for (int i = n; i < APP_OPTIONS; i++) memset(&a->options[i], 0, sizeof a->options[i]); // (compared as a whole by apps_rescan)
-	a->n_options = a->saver || a->service ? 0 : n; // (a sheet is a tile's)
+	a->n_options = a->saver ? 0 : n; // (a screensaver has no sheet; a service's are in its settings, in Services)
 	if (!a->exec[0]) { wlr_log(WLR_ERROR, "%s: no exec", path); return false; }
 	return true;
 }
@@ -524,6 +527,23 @@ void apps_set_option(struct sprite_app *a, int i, bool on) {
 	settings_set(key, on ? "on" : "off");
 	wlr_log(WLR_INFO, "%s: %s %s", a->name, a->options[i].label, on ? "on" : "off");
 	if (a->pid > 0) apps_restart(a, true); // the helper gives it its arguments as it starts
+}
+
+const char *apps_option_text(const struct sprite_app *a, int i) {
+	if (i < 0 || i >= a->n_options || !a->options[i].text) return "";
+	char key[96];
+	option_key(a, i, key, sizeof key);
+	const char *v = settings_get(key);
+	return v ? v : "";
+}
+
+void apps_set_option_text(struct sprite_app *a, int i, const char *text) {
+	if (i < 0 || i >= a->n_options || !a->options[i].text) return;
+	char key[96];
+	option_key(a, i, key, sizeof key);
+	settings_set(key, text);
+	wlr_log(WLR_INFO, "%s: %s set", a->name, a->options[i].label);
+	if (a->pid > 0) apps_restart(a, true);
 }
 
 void apps_set_autostart(struct sprite_app *app, bool on) {
