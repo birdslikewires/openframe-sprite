@@ -12,6 +12,8 @@ After=network-online.target time-sync.target
 
 [Service]
 Type=oneshot
+# Not while interface.txt says ping=no (Settings > About on the screen): checked by the script as root, as the sandbox below hides /boot
+ExecCondition=+/opt/sprite/libexec/sprite-ping allowed
 ExecStart=/opt/sprite/libexec/sprite-ping
 RuntimeDirectory=sprite-ping
 RuntimeDirectoryPreserve=yes

@@ -4,7 +4,7 @@
 ## sprite-helper v26.12.1 (8th December 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
-##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds and nowplaying (yes or no), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a running service is started again with it)
+##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds, nowplaying and ping (yes or no; ping=no stops sprite-ping), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a running service is started again with it)
 ##    reboot                restart the OpenFrame
 ##    poweroff              switch it off
 ##    wifi-scan             look for Wi-Fi networks: wpa_cli's scan results, one network a line (bssid, frequency, signal dBm, flags, SSID, tab-separated, the SSID escaped as wpa_cli escapes it), then "ok"
@@ -609,7 +609,7 @@ case "$CMD" in
 			startup) RE='^[A-Za-z0-9 ._()+-]{0,63}$' ;;
 			calibration) RE='^(-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){5})?$' ;;
 			clock) RE='^(24h|12h)?$' ;;
-			seconds|nowplaying) RE='^(yes|no)?$' ;;
+			seconds|nowplaying|ping) RE='^(yes|no)?$' ;;
 			keyboard) RE='^(us|ie|de|fr|es|it|nl|pt|se|no|dk|fi|ch|be)?$' ;; # an xkb layout, empty for UK (gb)
 			warmth|greys) RE='^(-?([0-9]|[1-4][0-9]|50))?$' ;; # warmer (to 50) or cooler (to -50) than the panel's own
 			sleep|screensaver) RE='^(0|1|2|5|10|15|30|60)?$' ;;
@@ -641,6 +641,7 @@ case "$CMD" in
 		elif [ -f "$TEMPLATE" ]; then
 			cp "$TEMPLATE" "$NEW"
 		fi
+		WAS=$(awk -v k="$KEY" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$NEW") # (what it was, for the ping's below)
 		if awk -v k="$KEY" 'index($0, k "=") == 1 { f = 1 } END { exit !f }' "$NEW"; then
 			awk -v k="$KEY" -v v="$VAL" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW"
 		else
@@ -648,6 +649,13 @@ case "$CMD" in
 		fi
 		boot_write "$NEW" "$SETTINGS"
 		exec 8>&- # (the next set needn't wait for the restart)
+		# The ping (sprite-ping): its services check the setting each time they run (their ExecCondition). Turned off, a last one says so (event=off), so the console stops expecting it, and the one that pings as the unit goes down stops, saying nothing (nothing's going down). Turned on, one goes now (event=on), and that one starts again. Each sent as sprite-ping.service sends, as a throwaway user that can't see /boot, without waiting on it.
+		if [ "$KEY" = ping ] && { [ "$VAL" = no ] || [ "$WAS" = no ]; } && [ "$WAS" != "$VAL" ]; then
+			[ "$VAL" = no ] && EV=off || EV=on
+			systemd-run --quiet --no-block --collect --unit="sprite-ping-$EV-$$" -p DynamicUser=yes -p InaccessiblePaths=-/boot -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /opt/sprite/libexec/sprite-ping "$EV" 2>/dev/null
+			if [ "$VAL" = no ]; then systemctl stop sprite-ping-stop.service 2>/dev/null
+			else systemctl start sprite-ping-stop.service 2>/dev/null; fi
+		fi
 		if [ -n "${RESTART:-}" ] && [ "$(systemctl show -P ActiveState "sprite-service-$RESTART.service" 2>/dev/null)" = active ]; then
 			systemctl stop "sprite-service-$RESTART.service" 2>/dev/null
 			service_start "$RESTART" || answer "error: $RESTART didn't start"
@@ -1042,6 +1050,8 @@ case "$CMD" in
 	firmware-apply)
 		[ -e "$FWDIR/failed" ] && answer "error: helper.firmware_failed_before"
 		[ "$(fw_get result)" = update ] && [ "$(fw_get key)" = "$(fw_key)" ] || answer "error: helper.firmware_nothing"
+		# not while the check-in messages are off (sprite-ping's own test): an update gone wrong would go unseen
+		/opt/sprite/libexec/sprite-ping allowed || answer "error: helper.firmware_held"
 		# as the firmware package's postinst does: of-firmware-boot makes it at the next start, before anything else
 		touch "$FWDIR/pending" && sync || answer "error: helper.firmware_not_marked"
 		systemctl enable --quiet of-firmware.service 2>/dev/null

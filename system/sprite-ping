@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-## sprite-ping v26.12.3 (8th December 2026)
+## sprite-ping v26.12.4 (8th December 2026)
 ##  Tells openbeak.net that this OpenFrame is running: once after it starts (once its clock
 ##  is set), then every hour after that (sprite-ping.timer), so each unit has a minute of its
 ##  own and is due again an hour after it was last heard. It's how OpenBeak sees how many
@@ -29,13 +29,21 @@
 ##  the address it came from, as it does every request, for 14 days. It's part of sprite:
 ##  removing sprite removes it, and
 ##  'systemctl disable --now sprite-ping.timer' stops it (the ping as it goes down too, from
-##  the next start).
+##  the next start). So does ping=no in settings/interface.txt, the switch in Settings > About,
+##  at once and with nothing sent: the services check it each time (ExecCondition, 'allowed'),
+##  and sprite-helper stops the one that pings as the unit goes down. Set on OF-BOOT before the
+##  first start, nothing is ever sent. Turned off on the screen, one last says so (event=off),
+##  so the console stops expecting it; turned on, one goes at once (event=on).
 
 set -u
 URL=${SPRITE_PING_URL:-https://openbeak.net/ofs/ping}
 EVERY=3600 # seconds between pings (sprite-ping.timer): the server expects the next by then
 SENT=${RUNTIME_DIRECTORY:-/run/sprite-ping}/sent-since-boot
 TRIES=(--max-time 30 --retry 3 --retry-delay 20 --retry-all-errors)
+# Whether pings may go: not while settings/interface.txt says ping=no (Settings > About on the screen, or
+# the file on OF-BOOT before the first start). Exit 1 to skip: the services' ExecCondition, run as root.
+allowed() { ! grep -qE '^[[:space:]]*ping[[:space:]]*=[[:space:]]*no[[:space:]]*$' /boot/settings/interface.txt 2>/dev/null; }
+if [ "${1:-}" = allowed ]; then allowed; exit; fi
 if [ "${1:-}" = stop ]; then
 	# Going down: which way, from the job systemd has queued for it. Nothing queued means
 	# only this service is stopping (sprite upgraded or removed), so there's nothing to say.
@@ -46,7 +54,13 @@ if [ "${1:-}" = stop ]; then
 	esac
 	TRIES=(--max-time 5) # once, briefly: a shutdown shouldn't wait on it
 	SENT=/dev/null
+elif [ "${1:-}" = off ] || [ "${1:-}" = on ]; then
+	# Settings > About's switch (sprite-helper, as it's set): off, the last, so the console stops expecting it; on, at once, so it carries on
+	EVENT=$1
+	TRIES=(--max-time 15 --retry 2 --retry-delay 5 --retry-all-errors)
+	SENT=/dev/null
 elif [ "${1:-}" = vanilla ]; then
+	allowed || exit 0 # (run by of-settings as root, so it can read the setting itself)
 	EVENT=vanilla
 	TRIES=(--max-time 15 --retry 2 --retry-delay 5 --retry-all-errors)
 	SENT=/dev/null

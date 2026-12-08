@@ -611,6 +611,8 @@ about.firmware.unknown = Not recognised
 # After the firmware, in blue, while the firmware offer stands (tapping the line opens it): an update we can make, or a copy we'd like
 about.firmware.offer.update = Update
 about.firmware.offer.send = Send a copy
+# ... and, in grey, while the check-in messages are off (About's switch under Information), when firmware updates are held
+about.firmware.held = Updates off
 # Processor: %s the chip (Intel Atom Z520), %s its speed in GHz
 about.cpu = %s, %s GHz
 # Memory: %ld free, %ld in all, in MB
@@ -658,7 +660,7 @@ about.test.off = Released updates only
 about.test.not_changed = Testing wasn't changed
 # Heading
 erase.head = ERASE
-erase.note = Remove all personal information, settings, and apps. Only installed software updates and calibration settings are kept.
+erase.note = Removes all personal information, settings, and apps. Only installed software updates and calibration settings are kept.
 # Button, and in the question
 erase.button = Erase everything
 # Title
@@ -679,10 +681,12 @@ erase.failed = The OpenFrame wasn't erased
 info.head = INFORMATION
 # Under it, what sprite-ping sends
 info.ping = This software sends occasional messages to the update server at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages are device information only, including the OpenFrame model, firmware chip health, how much free space is available, and whether updates have failed or completed.
+info.ping.switch = Send these messages
+info.ping.off = Turned off, the OpenFrame sends none. Software updates still arrive, but firmware updates are held, and we can't see this OpenFrame if you ask for help.
 
-# The open source software the OpenFrame is built on, at the foot of About, with a button that lists their licences
+# The open source software the OpenFrame system is built on, at the foot of About, with a button that lists their licences
 oss.head = OPEN SOURCE
-oss.note = The OpenFrame is built on open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons.
+oss.note = This system was built using open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons.
 oss.button = Licences
 oss.title = Open source licences
 # One line each: what it is, its licence, whose it is. Each licence's full text is in /usr/share/doc on the OpenFrame (the package's copyright file).
@@ -850,6 +854,7 @@ helper.shop_failed = Something went wrong along the way.
 helper.firmware_nothing = There's nothing to do for the firmware now.
 helper.firmware_failed_before = An earlier update of the firmware didn't work, so we won't try again.
 helper.firmware_not_marked = The update couldn't be prepared.
+helper.firmware_held = Firmware updates are off while the check-in messages are.
 helper.firmware_not_sent = We couldn't send it. Check that the OpenFrame is connected to the internet, and try again later.
 # When Sprite can't reach its helper at all
 helper.not_running = The OpenFrame's helper isn't running.
@@ -875,6 +880,9 @@ firmware.not_sent.body = You can find the upload option again in Settings, under
 firmware.not_sent.offline = Check that the OpenFrame is connected to the internet.
 # Either, put aside for now
 firmware.dismiss = Dismiss
+# About's Firmware line tapped while the check-in messages are off
+firmware.held.title = Firmware updates are off
+firmware.held.body = Firmware updates need the check-in messages, so we can tell if an update goes wrong. To allow them, turn on Send these messages under Information.
 firmware.later.title = Firmware update
 firmware.later.body = You can find the update offer again in Settings, under the About tab. Scroll down to Firmware and tap the line.
 

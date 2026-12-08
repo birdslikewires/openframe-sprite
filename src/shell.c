@@ -499,6 +499,9 @@ static bool fw_dismissed;
 static char fw_name[48];   // About's Firmware line when the firmware doesn't say (stock firmware has no SMBIOS)
 static lv_obj_t *fw_box, *ab_fw_offer;
 static void fw_status_done(char *reply, void *data);
+// Firmware updates are held while the check-in messages are off (interface.txt's ping=no): without them, an update that left the unit unable to start would go unseen. The update isn't offered then, and About's Firmware line says so.
+static bool fw_held(void) { const char *v = settings_get("ping"); return v && !strcmp(v, "no"); }
+static enum fw_offer fw_offer_shown(void) { return fw_offer == FW_UPDATE && fw_held() ? FW_NONE : fw_offer; }
 static void fw_offer_open(void);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
 static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
@@ -955,7 +958,7 @@ static void update_net(lv_timer_t *t) {
 	}
 	// The firmware offer's warning, until it's taken up or put aside
 	if (fw_box) {
-		if (fw_offer != FW_NONE && !fw_dismissed) {
+		if (fw_offer_shown() != FW_NONE && !fw_dismissed) {
 			if (edge) lv_obj_align_to(fw_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
 			else lv_obj_align(fw_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
 			lv_obj_remove_flag(fw_box, LV_OBJ_FLAG_HIDDEN);
@@ -1565,6 +1568,13 @@ static void oss_open(lv_event_t *e) {
 	lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
 	lv_obj_set_style_text_line_space(l, 6, 0);
 	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+}
+
+// About's switch for the check-in messages (sprite-ping): interface.txt's ping=, which its services check each time
+static void fw_show(void);
+static void ping_switched(lv_event_t *e) {
+	settings_set("ping", lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED) ? "yes" : "no");
+	fw_show(); // firmware updates go with them: the bar's offer, and About's Firmware line
 }
 
 static void sheet_dismiss(void) {
@@ -5662,7 +5672,7 @@ static void fw_send(lv_event_t *e) {
 
 // The offer: the microchip in our blue before the title, what it means, and yes or not now
 static void fw_offer_open(void) {
-	if (fw_offer == FW_NONE) return;
+	if (fw_offer_shown() == FW_NONE) return;
 	bool upd = fw_offer == FW_UPDATE;
 	lv_obj_t *card = dialog_open(NULL, upd ? STR_FIRMWARE_UPDATE_TITLE : STR_FIRMWARE_UNKNOWN_TITLE,
 				     upd ? STR_FIRMWARE_UPDATE_BODY : STR_FIRMWARE_UNKNOWN_BODY, true);
@@ -5686,7 +5696,12 @@ static void fw_offer_open(void) {
 	dialog_button(card, STR_FIRMWARE_DISMISS, BUTTON_OTHER, fw_dismiss, NULL);
 }
 
-static void about_firmware_tapped(lv_event_t *e) { fw_offer_open(); }
+// About's Firmware line: the offer, or, while updates are held, why
+static void about_firmware_tapped(lv_event_t *e) {
+	if (!fw_held()) { fw_offer_open(); return; }
+	lv_obj_t *card = dialog_open(NULL, STR_FIRMWARE_HELD_TITLE, STR_FIRMWARE_HELD_BODY, true);
+	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+}
 
 static void about_build(lv_obj_t *parent) {
 	static const struct { const char *icon, *name; } rows[N_ABOUT] = {
@@ -5779,8 +5794,15 @@ static void about_show(void) {
 		[AB_SPRITE] = a.sprite, [AB_SYSTEM] = a.system, [AB_KERNEL] = a.kernel,
 		[AB_CRYSTALHD] = a.crystalhd, [AB_TEST] = a.test_unit ? STR_ABOUT_TEST_UNIT : "",
 	};
-	if (fw_offer != FW_NONE) lv_label_set_text(ab_fw_offer, fw_offer == FW_UPDATE ? STR_ABOUT_FIRMWARE_OFFER_UPDATE : STR_ABOUT_FIRMWARE_OFFER_SEND);
-	show_if(ab_fw_offer, fw_offer != FW_NONE);
+	// after the firmware: the offer in our blue, or, while updates are held, that they're off
+	if (fw_held()) {
+		lv_label_set_text(ab_fw_offer, STR_ABOUT_FIRMWARE_HELD);
+		lv_obj_set_style_text_color(ab_fw_offer, lv_color_hex(C_DIM), 0);
+	} else if (fw_offer != FW_NONE) {
+		lv_label_set_text(ab_fw_offer, fw_offer == FW_UPDATE ? STR_ABOUT_FIRMWARE_OFFER_UPDATE : STR_ABOUT_FIRMWARE_OFFER_SEND);
+		lv_obj_set_style_text_color(ab_fw_offer, lv_color_hex(C_ACCENT), 0);
+	}
+	show_if(ab_fw_offer, fw_held() || fw_offer != FW_NONE);
 	// a hairline under each row but the last showing in its card; a group with none showing goes, heading and all
 	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
 		lv_obj_t *last = NULL;
@@ -6231,6 +6253,14 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_width(tl, LV_PCT(100));
 	lv_obj_set_style_text_font(tl, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(tl, lv_color_hex(C_DIM), 0);
+	// ... and a switch to stop them (interface.txt's ping=, yes unless no; sprite-ping's services check it), with what that means
+	const char *pv = settings_get("ping");
+	lv_obj_set_style_pad_right(switch_row(pa, STR_INFO_PING_SWITCH, !pv || strcmp(pv, "no"), ping_switched), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	lv_obj_t *pl = lv_label_create(pa);
+	lv_label_set_text(pl, STR_INFO_PING_OFF);
+	lv_obj_set_width(pl, LV_PCT(100));
+	lv_obj_set_style_text_font(pl, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(pl, lv_color_hex(C_DIM), 0);
 	// Open source: what it's built on, and a button listing their licences (oss_open)
 	section(pa, STR_OSS_HEAD);
 	lv_obj_t *ol = lv_label_create(pa);

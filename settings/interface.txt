@@ -25,6 +25,9 @@ saver=
 # Now Playing: while music plays from a service such as Shairport Sync, what's playing shows in place of the screensaver, and comes up by itself as the music starts if the screen's been left alone for half a minute: nowplaying=yes (the default) or no.
 nowplaying=yes
 
+# The check-in messages to the update server at openbeak.net (Settings > About shows what they hold): ping=yes (the default) or ping=no, which stops them. Set here before the OpenFrame first starts, none is ever sent.
+ping=yes
+
 # The screen's colour: its white warmer (to 50) or cooler (to -50) than the OpenFrame's own, which corrects the panel's cold white (empty, or 0, for the OpenFrame's own). Settings on the screen changes this too.
 warmth=
 

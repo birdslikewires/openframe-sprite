@@ -14,6 +14,8 @@ After=network-online.target network.target dbus.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# Not while interface.txt says ping=no (Settings > About on the screen): checked by the script as root, as the sandbox below hides /boot
+ExecCondition=+/opt/sprite/libexec/sprite-ping allowed
 ExecStart=/bin/true
 ExecStop=/opt/sprite/libexec/sprite-ping stop
 TimeoutStopSec=15s
