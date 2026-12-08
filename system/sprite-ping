@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-## sprite-ping v26.12.2 (8th December 2026)
+## sprite-ping v26.12.3 (8th December 2026)
 ##  Tells openbeak.net that this OpenFrame is running: once after it starts (once its clock
 ##  is set), then every hour after that (sprite-ping.timer), so each unit has a minute of its
 ##  own and is due again an hour after it was last heard. It's how OpenBeak sees how many
@@ -70,7 +70,11 @@ ver() { dpkg-query -W -f='${Version}' "$1" 2>/dev/null; }
 #   unchecked     the last run couldn't read the chip, so it tries again at the next start
 #   refused       the last run's updater refused, nothing written: tries again at the next start
 #   locked        the chip was locked until a restart: tries again then
+#   stock         stock firmware the interface offers to update (its check, sprite-helper's
+#                 firmware-status, in $D/check), which the owner hasn't taken up
+#   older         the same, for an older release of BirdsLikeWires' own
 #   unrecognised  the chip's firmware wasn't one the updater knows, so it was left alone
+#   sent          the same, and the owner sent a copy of it for a look
 #   failed        a write didn't verify on any try, so the chip may be failing: none is tried again
 #   current       up to date (or written by OpenFrame Flash, which leaves no log)
 fwstate() {
@@ -90,10 +94,28 @@ fwstate() {
 		echo pending
 		return
 	fi
+	# The interface's check, while it's for the firmware there now (its key ends with that)
+	local key
+	key=$(sed -n 's/^key=//p' "$D/check" 2>/dev/null | head -n 1)
+	if [ -n "$key" ] && [ "${key#*|}" = "$(fwid)" ]; then
+		case "$(sed -n 's/^result=//p' "$D/check" | head -n 1)" in
+			update) [ "$(dmi bios_vendor)" = BirdsLikeWires ] && echo older || echo stock; return ;;
+			unknown) grep -q '^sent=.' "$D/check" && echo sent || echo unrecognised; return ;;
+		esac
+	fi
 	case "$last" in
 		*"not recognised"*) echo unrecognised ;;
 		*) echo current ;;
 	esac
+}
+# The firmware, as the check's key has it (sprite-helper's fw_key, after the package's version)
+fwid() { cat /sys/class/dmi/id/bios_vendor /sys/class/dmi/id/bios_version 2>/dev/null | tr '\n' '|'; }
+# The model: the firmware's SMBIOS says, but stock firmware has none, so then the check's (from the chip's boot block)
+model() {
+	local m
+	m=$(dmi product_name)
+	[ -z "$m" ] && m=$(sed -n 's/^model=\([12]\)$/OpenFrame \1/p' /var/lib/openframe-firmware/check 2>/dev/null | head -n 1)
+	echo "$m"
 }
 dmi() { cat "/sys/class/dmi/id/$1" 2>/dev/null; }
 mem() { awk -v k="$1:" '$1 == k { print int($2 / 1024) }' /proc/meminfo; }
@@ -117,7 +139,7 @@ curl -fsS -G -o /dev/null "${TRIES[@]}" \
 	--data-urlencode "every=$EVERY" \
 	--data-urlencode "wifi=$(mac wlan0)" \
 	--data-urlencode "eth=$(mac eth0)" \
-	--data-urlencode "model=$(dmi product_name)" \
+	--data-urlencode "model=$(model)" \
 	--data-urlencode "fw=$(dmi bios_version)" \
 	--data-urlencode "sprite=$SPRITE" \
 	--data-urlencode "scripts=$(ver openframe-scripts)" \

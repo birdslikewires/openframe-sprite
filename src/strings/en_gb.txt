@@ -604,6 +604,10 @@ about.row.crystalhd = Crystal HD
 about.row.test_unit = Test unit
 # Firmware: %s who made it, %s the version (BirdsLikeWires 26.11.32)
 about.firmware = %s %s
+# Firmware, when it doesn't say itself (stock firmware): %s whose it is (O2, Telio)
+about.firmware.stock = Stock (%s)
+# ... and when we don't recognise it
+about.firmware.unknown = Not recognised
 # Processor: %s the chip (Intel Atom Z520), %s its speed in GHz
 about.cpu = %s, %s GHz
 # Memory: %ld free, %ld in all, in MB
@@ -832,8 +836,33 @@ helper.shop_would_remove = It needs something that would replace part of the Ope
 helper.shop_takes_others = Removing it would take other things with it, so it was left alone.
 helper.shop_not_installed = It wasn't installed, so there was nothing to remove.
 helper.shop_failed = Something went wrong along the way.
+helper.firmware_nothing = There's nothing to do for the firmware now.
+helper.firmware_failed_before = An earlier update of the firmware didn't work, so we won't try again.
+helper.firmware_not_marked = The update couldn't be prepared.
+helper.firmware_not_sent = We couldn't send it. Check that the OpenFrame is connected to the internet, and try again later.
 # When Sprite can't reach its helper at all
 helper.not_running = The OpenFrame's helper isn't running.
+
+
+## The firmware offer
+# With stock firmware, or an older release of ours: a warning in the status bar and on About's Firmware line, which open this
+firmware.update.title = Firmware update available
+firmware.update.body = Our firmware starts the OpenFrame faster, runs the screen at 60 Hz and works with more USB drives. When you tap Apply, we restart and update the firmware. The screen shows the progress for a minute or two, and then we restart once more. Please don't power off!
+firmware.apply = Apply
+firmware.restarting = Restarting to update the firmware...
+firmware.not_applied = The firmware wasn't updated
+# With firmware we don't recognise: the owner can send us a copy
+firmware.unknown.title = Firmware not recognised
+firmware.unknown.body = We don't recognise this OpenFrame's firmware yet, so we can't update it. If you send us a copy, we'll look at adding it. It's a 1 MB file, and it only goes to BirdsLikeWires.
+firmware.send = Send a copy
+firmware.sending = Sending a copy of the firmware...
+firmware.sent.title = Thank you
+firmware.sent.body = We've received the copy. If we can add this firmware, an update will offer it here.
+firmware.not_sent = The copy wasn't sent
+# Either, put aside for now
+firmware.dismiss = Dismiss
+firmware.later.title = Firmware
+firmware.later.body = You can find this again in Settings, under About. Scroll to Firmware and tap that line.
 
 
 ## Now Playing

@@ -490,6 +490,14 @@ static int colour_base[2] = { 17, 23 }, colour_off[2]; // [warmth, greys]
 // What the firmware notes in SMBIOS (the helper's smbios, as only root can read it): the screen's maker, the touch panel and how many times the OpenFrame has started, asked for once, as Sprite starts (the count only changes at a start). Empty where the firmware doesn't say, as one from before OpenBeak's doesn't, or says unknown.
 static char ab_screen[32], ab_touch[32], ab_boots[32]; // (the count up to 20 digits, with its commas)
 static void smbios_done(char *reply, void *data);
+// The firmware offer (the helper's firmware-status, its check of the chip): stock firmware, or an older release of ours, that we can update, with the owner's yes; or firmware we don't know, which they can send us a copy of. A warning in the bar until they say yes or put it aside (dismissed), and on About's Firmware line until they say yes.
+enum fw_offer { FW_NONE, FW_UPDATE, FW_UNKNOWN };
+static enum fw_offer fw_offer;
+static bool fw_dismissed;
+static char fw_name[48];   // About's Firmware line when the firmware doesn't say (stock firmware has no SMBIOS)
+static lv_obj_t *fw_box, *ab_fw_warn;
+static void fw_status_done(char *reply, void *data);
+static void fw_offer_open(void);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
 static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
 
@@ -943,6 +951,18 @@ static void update_net(lv_timer_t *t) {
 	} else {
 		lv_obj_add_flag(upd_box, LV_OBJ_FLAG_HIDDEN);
 	}
+	// The firmware offer's warning, until it's taken up or put aside
+	if (fw_box) {
+		if (fw_offer != FW_NONE && !fw_dismissed) {
+			if (edge) lv_obj_align_to(fw_box, edge, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+			else lv_obj_align(fw_box, LV_ALIGN_RIGHT_MID, -GEAR_W - BAR_EDGE, 0);
+			lv_obj_remove_flag(fw_box, LV_OBJ_FLAG_HIDDEN);
+			lv_obj_update_layout(fw_box);
+			edge = fw_box;
+		} else {
+			lv_obj_add_flag(fw_box, LV_OBJ_FLAG_HIDDEN);
+		}
+	}
 	// Last, the leftmost: the speaker (bar_aud_update shows it), as its volume slider opens leftwards
 	// from it over the bar's middle, and so covers none of the other icons
 	if (aud_box && !lv_obj_has_flag(aud_box, LV_OBJ_FLAG_HIDDEN)) {
@@ -958,6 +978,7 @@ static void dots_clicked(lv_event_t *e);
 static void net_clicked(lv_event_t *e);
 static void upd_box_clicked(lv_event_t *e);
 static void aud_box_clicked(lv_event_t *e);
+static void fw_box_clicked(lv_event_t *e) { fw_offer_open(); }
 static void bar_vol_hide(void);
 void shell_nowplaying_show(void) { bar_vol_hide(); pull_dismiss(); nowplaying_open(); }
 static void np_box_clicked(lv_event_t *e) { shell_nowplaying_show(); }
@@ -1018,6 +1039,7 @@ static void build_bar(lv_obj_t *scr) {
 	}
 	colour_apply();
 	helper_request("smbios\n", smbios_done, NULL); // (the panel, for its colour; and About's)
+	helper_request("firmware-status\n", fw_status_done, NULL);
 
 	bar_title = lv_label_create(bar);
 	lv_obj_set_style_text_font(bar_title, &lv_font_montserrat_14, 0);
@@ -1175,6 +1197,23 @@ static void build_bar(lv_obj_t *scr) {
 	lv_obj_set_style_arc_opa(usp, LV_OPA_30, 0);
 	lv_obj_set_style_arc_color(usp, lv_color_hex(C_TEXT), LV_PART_INDICATOR);
 	lv_obj_add_flag(upd_box, LV_OBJ_FLAG_HIDDEN);
+
+	// The firmware offer's warning (Lucide's triangle-alert), opening the offer
+	fw_box = lv_obj_create(bar);
+	lv_obj_remove_style_all(fw_box);
+	lv_obj_set_size(fw_box, 24 + 2 * NET_PAD, BAR_H);
+	lv_obj_add_flag(fw_box, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(fw_box, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_set_style_bg_color(fw_box, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(fw_box, LV_OPA_20, LV_STATE_PRESSED);
+	rounded(fw_box);
+	lv_obj_add_event_cb(fw_box, fw_box_clicked, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *fwl = lv_label_create(fw_box);
+	lv_label_set_text(fwl, UI_ICON_TRIANGLE_ALERT);
+	lv_obj_set_style_text_font(fwl, &sprite_ui_24, 0);
+	lv_obj_set_style_text_color(fwl, lv_color_hex(C_WARN), 0);
+	lv_obj_center(fwl);
+	lv_obj_add_flag(fw_box, LV_OBJ_FLAG_HIDDEN);
 
 	update_net(NULL);
 	clock_timer = lv_timer_create(update_clock, 1000, NULL);
@@ -5490,6 +5529,133 @@ static void smbios_done(char *reply, void *data) {
 	about_show();
 }
 
+/* ---- the firmware offer ---- */
+
+// The check takes a while (it reads the chip): asked again every 20 s while it says it's checking, for up to ten minutes
+static void fw_ask_again(lv_timer_t *t) { helper_request("firmware-status\n", fw_status_done, NULL); }
+
+// What the check called stock firmware, as owners know it: the carrier or maker whose firmware it is
+static const char *fw_stock_name(const char *label) {
+	static const struct { const char *label, *name; } names[] = {
+		{ "o2-stock", "O2" }, { "verizon", "Verizon" }, { "telstra", "Telstra" }, { "of2-telio", "Telio" },
+		{ "of2-cisco", "Cisco" }, { "of2-avaya", "Avaya" }, { "of2-openpeak", "OpenPeak" },
+	};
+	for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+		if (!strcmp(label, names[i].label)) return names[i].name;
+	return NULL;
+}
+
+static void fw_show(void) {
+	update_net(NULL);
+	about_show();
+}
+
+static void fw_status_done(char *reply, void *data) {
+	static int asked;
+	if (!reply || strcmp(helper_reply_status(reply), "ok")) return;
+	char state[16] = "", firmware[32] = "";
+	bool dismissed = false, sent = false;
+	char *save = NULL;
+	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+		if (!strncmp(l, "state=", 6)) snprintf(state, sizeof state, "%s", l + 6);
+		else if (!strncmp(l, "firmware=", 9)) snprintf(firmware, sizeof firmware, "%s", l + 9);
+		else if (!strcmp(l, "dismissed=yes")) dismissed = true;
+		else if (!strncmp(l, "sent=", 5) && l[5]) sent = true;
+	}
+	if (!strcmp(state, "checking")) {
+		if (++asked <= 30) {
+			lv_timer_t *t = lv_timer_create(fw_ask_again, 20000, NULL);
+			lv_timer_set_repeat_count(t, 1);
+		}
+		return;
+	}
+	fw_offer = FW_NONE;
+	fw_name[0] = 0;
+	fw_dismissed = dismissed;
+	if (!strcmp(state, "update")) {
+		fw_offer = FW_UPDATE;
+		const char *n = fw_stock_name(firmware);
+		if (n) snprintf(fw_name, sizeof fw_name, STR_ABOUT_FIRMWARE_STOCK, n);
+		else snprintf(fw_name, sizeof fw_name, "%s", firmware);
+	} else if (!strcmp(state, "unknown")) {
+		if (!sent) fw_offer = FW_UNKNOWN;
+		snprintf(fw_name, sizeof fw_name, "%s", STR_ABOUT_FIRMWARE_UNKNOWN);
+	}
+	fw_show();
+}
+
+static void fw_later_ok(lv_event_t *e) { dialog_close(); }
+
+static void fw_dismissed_done(char *reply, void *data) {}
+
+// Put aside: the bar's warning goes, and a word on where to find it again
+static void fw_dismiss(lv_event_t *e) {
+	dialog_close();
+	fw_dismissed = true;
+	helper_request("firmware-dismiss\n", fw_dismissed_done, NULL);
+	fw_show();
+	lv_obj_t *card = dialog_open(NULL, STR_FIRMWARE_LATER_TITLE, STR_FIRMWARE_LATER_BODY, true);
+	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, fw_later_ok, NULL);
+}
+
+// Yes: the helper marks the update and restarts, and of-firmware-boot does the rest
+static void fw_apply_done(char *reply, void *data) {
+	const char *st = reply ? helper_reply_status(reply) : "error: helper.not_running";
+	if (!strcmp(st, "ok")) return; // (restarting)
+	late_dialog(STR_FIRMWARE_NOT_APPLIED, reason_text(st));
+}
+
+static void fw_apply(lv_event_t *e) {
+	dialog_close();
+	show_toast(STR_FIRMWARE_RESTARTING, 60000);
+	helper_request("firmware-apply\n", fw_apply_done, NULL);
+}
+
+static void fw_send_done(char *reply, void *data) {
+	const char *st = reply ? helper_reply_status(reply) : "error: helper.not_running";
+	if (strcmp(st, "ok")) {
+		late_dialog(STR_FIRMWARE_NOT_SENT, reason_text(st));
+		return;
+	}
+	fw_offer = FW_NONE;
+	fw_show();
+	late_dialog(STR_FIRMWARE_SENT_TITLE, STR_FIRMWARE_SENT_BODY);
+}
+
+static void fw_send(lv_event_t *e) {
+	dialog_close();
+	show_toast(STR_FIRMWARE_SENDING, 3000);
+	helper_request("firmware-send\n", fw_send_done, NULL);
+}
+
+// The offer: the microchip in our blue before the title, what it means, and yes or not now
+static void fw_offer_open(void) {
+	if (fw_offer == FW_NONE) return;
+	bool upd = fw_offer == FW_UPDATE;
+	lv_obj_t *card = dialog_open(NULL, upd ? STR_FIRMWARE_UPDATE_TITLE : STR_FIRMWARE_UNKNOWN_TITLE,
+				     upd ? STR_FIRMWARE_UPDATE_BODY : STR_FIRMWARE_UNKNOWN_BODY, true);
+	lv_obj_set_width(card, 600); // (wider than most: the title on one line, and the text in fewer)
+	lv_obj_t *title = lv_obj_get_child(card, 0);
+	lv_obj_t *head = lv_obj_create(card);
+	lv_obj_remove_style_all(head);
+	lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(head, 12, 0);
+	lv_obj_remove_flag(head, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_move_to_index(head, 0);
+	lv_obj_t *ic = lv_label_create(head);
+	lv_label_set_text(ic, UI_ICON_MICROCHIP);
+	lv_obj_set_style_text_font(ic, &sprite_ui_24, 0);
+	lv_obj_set_style_text_color(ic, lv_color_hex(C_ACCENT), 0);
+	lv_obj_set_parent(title, head);
+	lv_obj_set_flex_grow(title, 1);
+	dialog_button(card, upd ? STR_FIRMWARE_APPLY : STR_FIRMWARE_SEND, BUTTON_MAIN, upd ? fw_apply : fw_send, NULL);
+	dialog_button(card, STR_FIRMWARE_DISMISS, BUTTON_OTHER, fw_dismiss, NULL);
+}
+
+static void about_firmware_tapped(lv_event_t *e) { fw_offer_open(); }
+
 static void about_build(lv_obj_t *parent) {
 	static const struct { const char *icon, *name; } rows[N_ABOUT] = {
 		[AB_MODEL] = { UI_ICON_TV_MINIMAL, STR_ABOUT_ROW_MODEL },
@@ -5556,6 +5722,14 @@ static void about_build(lv_obj_t *parent) {
 	}
 	lv_obj_add_flag(about_row[AB_SYSTEM], LV_OBJ_FLAG_CLICKABLE); // (the taps above)
 	lv_obj_add_event_cb(about_row[AB_SYSTEM], about_system_tapped, LV_EVENT_CLICKED, NULL);
+	// the firmware offer's warning, after the firmware's name; the line opens the offer
+	ab_fw_warn = lv_label_create(about_row[AB_FIRMWARE]);
+	lv_label_set_text(ab_fw_warn, UI_ICON_TRIANGLE_ALERT);
+	lv_obj_set_style_text_font(ab_fw_warn, &sprite_ui_24, 0);
+	lv_obj_set_style_text_color(ab_fw_warn, lv_color_hex(C_WARN), 0);
+	lv_obj_add_flag(ab_fw_warn, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_add_flag(about_row[AB_FIRMWARE], LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(about_row[AB_FIRMWARE], about_firmware_tapped, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_flag(about_row[AB_TEST], LV_OBJ_FLAG_CLICKABLE); // (showing only on a test unit)
 	lv_obj_add_event_cb(about_row[AB_TEST], about_test_tapped, LV_EVENT_CLICKED, NULL);
 	about_show();
@@ -5568,11 +5742,12 @@ static void about_show(void) {
 	struct sprite_about a;
 	sysinfo_about(&a);
 	const char *v[N_ABOUT] = {
-		[AB_MODEL] = a.model, [AB_SCREEN] = ab_screen, [AB_TOUCH] = ab_touch, [AB_BOOTS] = ab_boots, [AB_FIRMWARE] = a.firmware, [AB_CPU] = a.cpu, [AB_MEMORY] = a.memory,
+		[AB_MODEL] = a.model, [AB_SCREEN] = ab_screen, [AB_TOUCH] = ab_touch, [AB_BOOTS] = ab_boots, [AB_FIRMWARE] = a.firmware[0] ? a.firmware : fw_name, [AB_CPU] = a.cpu, [AB_MEMORY] = a.memory,
 		[AB_STORAGE] = a.storage, [AB_ETH] = a.eth, [AB_WIFI] = a.wifi, [AB_UP] = a.up,
 		[AB_SPRITE] = a.sprite, [AB_SYSTEM] = a.system, [AB_KERNEL] = a.kernel,
 		[AB_CRYSTALHD] = a.crystalhd, [AB_TEST] = a.test_unit ? STR_ABOUT_TEST_UNIT : "",
 	};
+	show_if(ab_fw_warn, fw_offer != FW_NONE);
 	// a hairline under each row but the last showing in its card; a group with none showing goes, heading and all
 	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
 		lv_obj_t *last = NULL;
