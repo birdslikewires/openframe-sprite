@@ -7,7 +7,7 @@
 #   touchsim.py swipe X1 Y1 X2 Y2 MS          one way only
 #   touchsim.py tap X Y
 #   touchsim.py hold X Y MS                   press and hold (for screenshots of pressed states)
-#   touchsim.py lift X1 Y1 X2 Y2 MS [END_MS]   long press, drag to X2 Y2 in MS, hold END_MS, let go
+#   touchsim.py lift X1 Y1 X2 Y2 MS [END_MS]   long press, drag to X2 Y2 in MS, hold END_MS, let go (LIFT_HOLD=secs still first, 0.8)
 #   touchsim.py sweep X1 Y1 X2 Y2 SECS [STROKE_MS]  hold down and go back and forth between the
 #                                                   points for SECS, a stroke each way (500 ms), then let go
 import fcntl, os, struct, sys, time
@@ -76,7 +76,7 @@ try:
         x1, y1, x2, y2, ms = map(float, sys.argv[2:7])
         end = float(sys.argv[7]) if len(sys.argv) > 7 else 0
         report(x1, y1, 1)
-        for _ in range(int(0.8 / PERIOD)):  # still, reporting as the real one does, past a long press
+        for _ in range(int(float(os.environ.get('LIFT_HOLD', 0.8)) / PERIOD)):  # still, reporting as the real one does, past a long press (LIFT_HOLD seconds)
             time.sleep(PERIOD)
             report(x1, y1)
         steps = max(1, int(ms / 1000 / PERIOD))

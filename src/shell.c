@@ -392,8 +392,10 @@ void shell_frame(void) {
 		// Our drags carry on at the finger's last speed past its last report, for at most
 		// SPRITE_DEBOUNCE_MS: a lifting finger's release is held that long (it may be a
 		// contact bounce), and the strip shouldn't stop dead while it waits.
+		// A lifted tile doesn't: a finger that stops dead sends no more reports (the kernel drops a position that hasn't
+		// changed), so the tile, and the slot it's over, would stay where it ran on to, a slot past the finger after a quick drag.
 		bool ours = drag == DRAG_PAGING || drag == DRAG_SCROLL || drag == DRAG_TILE;
-		double kmax = ours ? 1 + SPRITE_DEBOUNCE_MS / (smp[1].t - smp[0].t) : 1;
+		double kmax = ours && drag != DRAG_TILE ? 1 + SPRITE_DEBOUNCE_MS / (smp[1].t - smp[0].t) : 1;
 		if (k > kmax) k = kmax;
 		ptr_x = (int)(smp[0].x + (smp[1].x - smp[0].x) * k + 0.5);
 		ptr_y = (int)(smp[0].y + (smp[1].y - smp[0].y) * k + 0.5);
@@ -2065,21 +2067,26 @@ static void tile_lift(lv_obj_t *tile, struct sprite_app *a) {
 	if (lift_from < 0) { open_sheet(a); return; }
 	lift_app = a;
 	lift_tile = tile;
-	lift_moved = false;
+	// LVGL sends the long press however far the finger has gone since it touched (nothing on the
+	// home screen scrolls, so nothing takes the touch over), so a drag begun before the long press
+	// lifts the tile with the finger already away from it. The icon is held where the finger first
+	// touched it (drag_x0, drag_y0, from when the touch began) and goes under the finger now; one that
+	// has gone that far is a drag already, not a hold for the sheet.
+	lv_area_t c;
+	lv_obj_get_coords(tile, &c);
+	lift_dx = LV_CLAMP(0, drag_x0 - c.x1, TILE_W - 1);
+	lift_dy = LV_CLAMP(0, drag_y0 - c.y1, TILE_H - 1);
+	lift_moved = abs(ptr_x - drag_x0) >= PAGE_DRAG_START || abs(ptr_y - drag_y0) >= PAGE_DRAG_START;
 	drag = DRAG_TILE;
 	drag_x0 = ptr_x;
 	drag_y0 = ptr_y;
 	// a copy of the icon, over everything, to carry about; the tile itself fades
-	lv_area_t c;
-	lv_obj_get_coords(tile, &c);
 	floater = lv_obj_create(lv_layer_top());
 	lv_obj_remove_style_all(floater);
 	lv_obj_set_size(floater, TILE_W, TILE_H);
-	lv_obj_set_pos(floater, c.x1, c.y1);
+	lv_obj_set_pos(floater, ptr_x - lift_dx, ptr_y - lift_dy);
 	lv_obj_remove_flag(floater, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	make_badge(floater, a);
-	lift_dx = ptr_x - c.x1;
-	lift_dy = ptr_y - c.y1;
 	lv_obj_set_style_opa(tile, LV_OPA_30, 0);
 	// where it would land: lit like a pressed cell
 	marker = lv_obj_create(lv_obj_get_parent(tile));
@@ -2089,14 +2096,16 @@ static void tile_lift(lv_obj_t *tile, struct sprite_app *a) {
 	lv_obj_set_style_bg_opa(marker, LV_OPA_20, 0);
 	lv_obj_set_style_radius(marker, radius_for(TILE_W, TILE_H), 0);
 	lv_obj_remove_flag(marker, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-	mark_slot(lift_from);
 	// one empty page after the last, to start a new one
 	if (n_pages < MAX_PAGES) {
 		new_page(n_pages++);
 		lv_obj_set_width(strip, n_pages * SPRITE_W);
 	}
-	sheet_timer = lv_timer_create(tile_still, SHEET_HOLD_MS, NULL);
-	lv_timer_set_repeat_count(sheet_timer, 1);
+	mark_slot(lift_moved ? slot_at(ptr_x, ptr_y) : lift_from);
+	if (!lift_moved) {
+		sheet_timer = lv_timer_create(tile_still, SHEET_HOLD_MS, NULL);
+		lv_timer_set_repeat_count(sheet_timer, 1);
+	}
 	lv_obj_remove_state(tile, LV_STATE_PRESSED);
 	lv_indev_reset(indev, NULL); // the drag is ours now: nothing more for LVGL from this touch
 	lv_indev_wait_release(indev);
