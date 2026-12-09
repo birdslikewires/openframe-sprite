@@ -102,7 +102,7 @@ shop.services_note = A service runs in the background, whatever is on the screen
 # Under the screensavers' heading
 shop.savers_note = A screensaver shows when the OpenFrame has been left alone for a while. Once installed, choose one in Settings, on the Display tab.
 # At the top of the Installed tab
-shop.installed_note = Apps are updated along with everything else, in Settings, under Updates.
+shop.installed_note = Updates are installed with everything else, in Settings, under Updates.
 # When a tab has nothing in it
 shop.none.apps = There are no apps here yet.
 shop.none.installed = Nothing has been installed from the Shop yet.
