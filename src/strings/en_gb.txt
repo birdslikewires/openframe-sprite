@@ -537,7 +537,7 @@ upd.head.firmware = FIRMWARE
 upd.firmware = Firmware
 # Beside the firmware
 upd.firmware.when = At the next restart
-upd.firmware.note = We update the firmware at the next restart. Please don't power off!
+upd.firmware.note = The firmware will be updated on the next restart.
 # Heading in the list
 upd.head.openframe = OPENFRAME
 # Heading in the list
@@ -712,7 +712,7 @@ power.restart_ask = Restart the OpenFrame?
 # Title
 power.off_ask = Power off the OpenFrame?
 # With firmware to update
-power.restart_ask.firmware = We update the firmware when the OpenFrame restarts. The screen shows the progress for a minute or two, and then we restart once more. Please don't power off!
+power.restart_ask.firmware = The firmware will be updated on the next restart.
 power.restart_ask.note = We'll be back in about half a minute.
 # With firmware to update
 power.off_ask.firmware = Once we've shut down, switch off at the plug. The waiting firmware update happens the next time we start.
