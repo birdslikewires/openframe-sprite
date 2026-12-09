@@ -1036,8 +1036,8 @@ static void fade_done(lv_anim_t *a) { if (!np_vis) faded_out(); }
 static void fade(bool in) {
 	lv_anim_delete(scr, fade_cb);
 	lv_opa_t from = lv_obj_get_style_opa(scr, 0), to = in ? LV_OPA_COVER : LV_OPA_TRANSP;
-	// over an app (not the screensaver), at once: the shell's own page is what would show through, not the app (its windows aren't drawn while the shell covers them). So too over an app opening (Radio at startup, asking for it before its window's up): the home screen would show through, where it's black till the app comes
-	if ((sprite_foreground() || sprite_holding()) && !screensaver_active()) {
+	// over an app (not the screensaver), at once: the shell's own page is what would show through, not the app (its windows aren't drawn while the shell covers them). So too over an app opening (Radio at startup, asking for it before its window's up): the home screen would show through, where it's black till the app comes. And with the screen off: there when it lights
+	if (((sprite_foreground() || sprite_holding()) && !screensaver_active()) || np_asleep) {
 		lv_obj_set_style_opa(scr, to, 0);
 		from = to;
 	}
@@ -1054,10 +1054,11 @@ static void fade(bool in) {
 }
 
 // Shown while there's something to show and it's asked for (the screensaver, or the bar's
-// note), and the screen's on; the screensaver's flip clock under it when that's what it is
+// note); the screensaver's flip clock under it when that's what it is. Left up with the screen
+// off, its clock stopped, so it's there as it was when the screen lights
 static void np_refresh(void) {
 	if (!scr) return;
-	bool want = np.active && (np_saver || np_opened) && !np_asleep;
+	bool want = np.active && (np_saver || np_opened);
 	if (!want) {
 		if (np_vis) {
 			np_vis = false;
@@ -1090,6 +1091,7 @@ static void np_refresh(void) {
 		lv_obj_move_foreground(scr);
 		lv_obj_remove_flag(scr, LV_OBJ_FLAG_HIDDEN);
 		tick = lv_timer_create(np_tick, 1000, NULL);
+		if (np_asleep) lv_timer_pause(tick); // (put up with the screen off: its clock goes from the wake)
 		shell_nowplaying_shown(true);
 		fade(true);
 	}
@@ -1169,6 +1171,12 @@ void nowplaying_saver(bool on) {
 void nowplaying_asleep(bool asleep) {
 	np_asleep = asleep;
 	np_refresh();
+	if (!tick) return;
+	if (asleep) lv_timer_pause(tick);
+	else {
+		lv_timer_resume(tick);
+		np_tick(tick); // (the time put right before the light comes up)
+	}
 }
 
 // An app's gone (closed, or crashed): its session with it, said or not, and nothing's held for it

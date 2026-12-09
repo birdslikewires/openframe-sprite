@@ -136,6 +136,7 @@ static struct {
 	int fade_ms;
 	bool fade_held;            // black, waiting for the screensaver app to show
 	void (*fade_then)(void);   // called once it's black
+	bool saver_paused;        // held still while the screen's off (sprite_saver_pause)
 	bool saver_kept;          // it was running already (an app left behind the home screen, that's a screensaver too): it carries on as it was when the screensaver ends
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_listener new_inhibitor;
@@ -327,10 +328,31 @@ void sprite_saver_resume(struct sprite_app *app) {
 	}
 	sprite_saver_start(app); // (raises the black above everything, as apply_foreground does)
 }
+// The screensaver app held still while the screen's off (nothing for it to draw for in the
+// dark), its last picture left where it is, so the screen lights again on it as it was; and let
+// go on as it wakes, before the light comes up
+static void saver_paused(char *reply, void *ctx) {
+	struct sprite_app *a = ctx;
+	if (strcmp(helper_reply_status(reply), "ok")) wlr_log(WLR_ERROR, "%s wasn't paused or let go on: %s", a->name, helper_reply_status(reply));
+}
+static void saver_pause_ask(struct sprite_app *a, bool on) {
+	char req[96];
+	snprintf(req, sizeof req, "app-pause %.63s %s\n", a->id, on ? "on" : "off");
+	helper_request(req, saver_paused, a); // (never NULL: helper_request always calls it)
+}
+void sprite_saver_pause(bool on) {
+	struct sprite_app *a = S.saver;
+	if (!a || a->pid == 0 || S.saver_paused == on) return;
+	S.saver_paused = on;
+	saver_pause_ask(a, on);
+}
 void sprite_saver_end(void) {
 	struct sprite_app *a = S.saver;
 	if (S.fade) fade_lift(0); // (a touch during the fade, or before the app showed)
 	if (!a) return;
+	// (one paused, kept on as it was, goes on; one closed stops anyway, as systemd follows its SIGTERM with SIGCONT)
+	if (S.saver_paused && S.saver_kept) saver_pause_ask(a, false);
+	S.saver_paused = false;
 	S.saver = NULL;
 	a->reopening = false; // (asked for by a start of the screensaver while the last run was still going: it's not wanted now)
 	if (!S.saver_kept) {

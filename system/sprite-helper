@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## sprite-helper v26.12.1 (8th December 2026)
+## sprite-helper v26.12.2 (9th December 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
 ##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds, nowplaying and ping (yes or no; ping=no stops sprite-ping), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a running service is started again with it)
@@ -14,6 +14,7 @@
 ##    app-start <id> [:N] [saver] [reopened]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, as the screensaver with saver, and with reopened when it's been closed to be opened again at once (for a change of sound output, or of its options), which it's told as SPRITE_REOPENED=1, to carry on as it was: answers "pid <main pid>", then "ok"
 ##    app-stop <id>         stop an app: SIGTERM to all its processes, SIGKILL 2 s later
 ##    app-saver <id> on|off  tell a running app with screensaver.args= that it's become the screensaver (SIGUSR1), or stopped being it (SIGUSR2)
+##    app-pause <id> on|off  hold a running app still (SIGSTOP to all its processes: the screensaver while the screen's off, its last picture left on it), or let it go on (SIGCONT, which an app may take as its cue that time has passed). A paused app still stops, as systemd follows its SIGTERM with SIGCONT
 ##    ssh-status            logging in as "of", as key=value lines, then "ok": password=none (it has none: SSH needs a key, and sudo can't be used), password=shared (still "joggler", which every unit used to have) or password=set; and keys=<number of authorized keys>. Never the password or its hash.
 ##    ssh-password          set the password of "of": the request line, then a line with the password (8 to 64 characters, no control characters), and start the SSH server, which images keep off until someone can log in
 ##    name-set              the OpenFrame's name: the request line, then a line with the name (up to 64 characters, any but control characters; empty for openframe), into settings/name.txt, which openframe-scripts' name-settings then applies (the hostname made from it, and the name kept as written)
@@ -754,6 +755,14 @@ case "$CMD" in
 		[ -n "$M_SAVER_ARGS" ] || answer "error: $ID isn't told"
 		case "$ON" in on) SIG=SIGUSR1 ;; off) SIG=SIGUSR2 ;; *) answer "error: on or off" ;; esac
 		systemctl kill --kill-whom=main -s "$SIG" "sprite-app-$ID.service" 2>/dev/null || answer "error: $ID isn't running"
+		answer ok
+		;;
+	app-pause)
+		ID="${ARG%% *}" ON="${ARG#* }"
+		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad app id"
+		app_manifest "$ID" >/dev/null || answer "error: no app $ID"
+		case "$ON" in on) SIG=SIGSTOP ;; off) SIG=SIGCONT ;; *) answer "error: on or off" ;; esac
+		systemctl kill -s "$SIG" "sprite-app-$ID.service" 2>/dev/null || answer "error: $ID isn't running"
 		answer ok
 		;;
 	service-status)

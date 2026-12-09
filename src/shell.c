@@ -5231,15 +5231,15 @@ static void saver_begin(void) {
 }
 
 // The screen off now (display sleep, or Screen off in the pull-down), if of-backlight's service
-// takes it. What's showing stays till the backlight's out (its fade, once of-backlight has the
-// ask), so nothing's seen changing as it goes; then the screensaver app stops and Now Playing
-// goes, there being nothing to draw for in the dark (the flip clock costs nothing)
+// takes it. What's showing stays, so the screen lights again on it as it was. Once the
+// backlight's out (its fade, once of-backlight has the ask), nothing's drawn for the dark: the
+// screensaver app's held still, its picture left up, and Now Playing's clock stops
 #define SLEEP_SETTLE_MS 1500
 static lv_timer_t *sleep_settle;
 static void slept(lv_timer_t *t) {
 	sleep_settle = NULL; // (a timer that runs once, gone after this)
 	if (!sleeping) return;
-	sprite_saver_end();
+	sprite_saver_pause(true);
 	nowplaying_asleep(true);
 }
 static bool sleep_now(void) {
@@ -5256,12 +5256,12 @@ static bool sleep_now(void) {
 
 static void np_woken(void);
 
-// A touch on the dark screen. Asleep (display sleep): it lights again at what it went off
-// from. The screensaver, if it was up (the touch is a glance at the clock: another ends it),
-// its app started again (stopped as the screen went off), black till it shows rather than the
-// flip clock it covers; else whatever was showing. Touched as it was going off, nothing's
-// stopped yet, and it lights as it was. Off in the dark: lit for a glance. True if the touch
-// is taken for that (false: dark, but nothing could light it, so it goes through).
+// A touch on the dark screen. Asleep (display sleep): it lights again on what it went off
+// showing, as it was: the screensaver, if it was up (the touch is a glance at it: another ends
+// it), its app let go on first; Now Playing, its clock put right first; else whatever was
+// showing. A screensaver app that's gone meanwhile is started again, black till it shows rather
+// than the flip clock it covers. Off in the dark: lit for a glance. True if the touch is taken
+// for that (false: dark, but nothing could light it, so it goes through).
 bool shell_wake(void) {
 	if (!sleeping) {
 		if (!glance()) return false;
@@ -5273,14 +5273,16 @@ bool shell_wake(void) {
 		lv_timer_delete(sleep_settle);
 		sleep_settle = NULL;
 	}
+	// what's to show, ready before the light comes up (Now Playing put up for a session that started meanwhile, at once while it's still asleep)
+	sprite_saver_pause(false);
+	np_woken();
+	nowplaying_asleep(false);
+	if (screensaver_active() && !nowplaying_shown()) sprite_saver_resume(saver_app());
+	sprite_request_frame();
 	sysinfo_backlight_request("wake");
 	// of-backlight takes a wake in the dark as a glance, so it's asked again while the screen's used, as for one
 	glancing = true;
 	glance_asked = lv_tick_get();
-	nowplaying_asleep(false);
-	np_woken();
-	if (screensaver_active() && !nowplaying_shown()) sprite_saver_resume(saver_app());
-	sprite_request_frame();
 	return true;
 }
 
