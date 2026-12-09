@@ -45,6 +45,7 @@
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include "sprite-pill-v1-protocol.h"
 #include <wlr/util/log.h>
 #include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
@@ -61,6 +62,7 @@ struct sprite_view {
 	struct wlr_xdg_toplevel *xdg;
 	struct wlr_xwayland_surface *xw;
 	bool mapped, primary;
+	bool pill_off; // the app's taken the home pill away over it (sprite_pill_v1): showing something full screen
 	struct wl_listener map, unmap, commit, destroy, associate, dissociate, request_configure,
 		request_fullscreen;
 };
@@ -527,7 +529,8 @@ static void focus_view(struct sprite_view *v) {
 }
 
 // Over an app, or a screen of the shell's other than home (Settings, the Shop, ...), with nothing of the shell's over either
-static bool handle_wanted(void) { return !S.covered && (S.fg || (!S.hold && S.shell_pill)); }
+static bool pill_off(void) { return S.fg && S.fg->view && S.fg->view->pill_off; } // (taken away by the app in front)
+static bool handle_wanted(void) { return !S.covered && (S.fg ? !pill_off() : !S.hold && S.shell_pill); }
 
 void sprite_shell_pill(bool on) {
 	if (S.shell_pill == on) return;
@@ -675,6 +678,24 @@ static void view_unmapped(struct sprite_view *v) {
 		}
 	}
 	apply_foreground();
+}
+
+/* ---- the home pill, taken away by an app (protocol/sprite-pill-v1.xml) ---- */
+
+static void pill_set_shown(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface, uint32_t shown) {
+	struct wlr_xdg_surface *xs = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_from_resource(surface));
+	if (!xs || xs->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL || !xs->data) return;
+	struct sprite_view *v = ((struct wlr_scene_tree *)xs->data)->node.data;
+	if (!v || v->pill_off == !shown) return;
+	v->pill_off = !shown;
+	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
+}
+static void pill_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
+static const struct sprite_pill_v1_interface pill_impl = { .destroy = pill_destroy, .set_shown = pill_set_shown };
+static void pill_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+	struct wl_resource *r = wl_resource_create(c, &sprite_pill_v1_interface, version, id);
+	if (!r) { wl_client_post_no_memory(c); return; }
+	wl_resource_set_implementation(r, &pill_impl, NULL, NULL);
 }
 
 /* ---- xdg-shell ---- */
@@ -996,7 +1017,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 	}
 	S.button_down = true;
 	if (S.fg) {
-		bool middle = fabs(x - SPRITE_W / 2.0) <= SPRITE_EDGE_HALF_W;
+		bool middle = fabs(x - SPRITE_W / 2.0) <= SPRITE_EDGE_HALF_W && !pill_off(); // (with the pill away, the app's)
 		if (edge_dist(y) < SPRITE_EDGE_PX && middle) {
 			// Home now; the rest of this stroke is swallowed so it can't tap a tile.
 			wlr_log(WLR_INFO, "home from the %s edge (y=%.0f)", S.home_bottom ? "bottom" : "top", y);
@@ -1758,6 +1779,7 @@ int main(int argc, char **argv) {
 	S.last_input_ms = mono_ms(); // idle from the start, as if touched then
 
 	S.xdg_shell = wlr_xdg_shell_create(S.display, 3);
+	wl_global_create(S.display, &sprite_pill_v1_interface, 1, NULL, pill_bind);
 	S.new_xdg_toplevel.notify = new_xdg_toplevel;
 	wl_signal_add(&S.xdg_shell->events.new_toplevel, &S.new_xdg_toplevel);
 	S.new_xdg_popup.notify = new_xdg_popup;

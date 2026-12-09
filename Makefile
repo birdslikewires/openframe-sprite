@@ -18,7 +18,7 @@ LDFLAGS += -Wl,-rpath,$(PREFIX)/lib/i386-linux-gnu
 STRINGS_LANG ?= en_gb
 STRINGS_SRC = src/strings/en_gb.txt $(if $(filter-out en_gb,$(STRINGS_LANG)),src/strings/$(STRINGS_LANG).txt)
 
-SRC = src/main.c src/shell.c src/apps.c src/sysinfo.c src/settings.c src/wifi.c src/audio.c src/icons_40.c src/brand_big.c src/ui_icons.c \
+SRC = build/gen/sprite-pill-v1-protocol.c src/main.c src/shell.c src/apps.c src/sysinfo.c src/settings.c src/wifi.c src/audio.c src/icons_40.c src/brand_big.c src/ui_icons.c \
 	src/screensaver.c src/shop.c src/font_clock_180.c src/font_clock_56.c src/bird.c \
 	src/nowplaying.c src/font_text_32.c src/font_text_24.c src/font_text_20.c src/font_text_14.c src/font_latin_16.c src/font_latin_28.c src/ui_icons_16.c
 LVGL_SRC = $(shell find third_party/lvgl/src -name '*.c' 2>/dev/null)
@@ -31,7 +31,11 @@ out/sprite: $(OBJ) $(LVGL_OBJ)
 	@echo link $@
 	@$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-out/obj/src/%.o: src/%.c src/sprite.h src/lv_conf.h build/gen/xdg-shell-protocol.h build/gen/sprite_strings.h
+out/obj/src/%.o: src/%.c src/sprite.h src/lv_conf.h build/gen/xdg-shell-protocol.h build/gen/sprite-pill-v1-protocol.h build/gen/sprite_strings.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+out/obj/build/gen/%.o: build/gen/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -49,6 +53,14 @@ WP = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 build/gen/xdg-shell-protocol.h:
 	@mkdir -p build/gen
 	wayland-scanner server-header $(WP)/stable/xdg-shell/xdg-shell.xml $@
+
+# Sprite's own: an app taking the home pill away while it shows something full screen (protocol/)
+build/gen/sprite-pill-v1-protocol.h: protocol/sprite-pill-v1.xml
+	@mkdir -p build/gen
+	wayland-scanner server-header $< $@
+build/gen/sprite-pill-v1-protocol.c: protocol/sprite-pill-v1.xml
+	@mkdir -p build/gen
+	wayland-scanner private-code $< $@
 
 clean:
 	rm -rf out build/gen
