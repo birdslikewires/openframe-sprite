@@ -224,6 +224,7 @@ void sprite_shell_damage(int x, int y, int w, int h, bool commit);
 // settings.c: settings/interface.txt on OF-BOOT
 void settings_load(void);
 const char *settings_get(const char *key);        // NULL when unset or empty
+bool settings_off(const char *key);               // no, off, false or 0, any case
 void settings_set(const char *key, const char *value); // in memory now, on disk via the helper
 
 // main.c: touch calibration, an affine correction applied to all touch input on top of the

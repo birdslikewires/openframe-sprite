@@ -42,7 +42,8 @@ SENT=${RUNTIME_DIRECTORY:-/run/sprite-ping}/sent-since-boot
 TRIES=(--max-time 30 --retry 3 --retry-delay 20 --retry-all-errors)
 # Whether pings may go: not while settings/interface.txt says ping=no (Settings > About on the screen, or
 # the file on OF-BOOT before the first start). Exit 1 to skip: the services' ExecCondition, run as root.
-allowed() { ! grep -qE '^[[:space:]]*ping[[:space:]]*=[[:space:]]*no[[:space:]]*$' /boot/settings/interface.txt 2>/dev/null; }
+# (no, off, false or 0, in any case, with spaces or quotes around it or CRLF: as Sprite and the firmware package read it)
+allowed() { ! grep -qiE '^[[:space:]]*ping[[:space:]]*=[[:space:]]*"?(no|off|false|0)"?[[:space:]]*$' /boot/settings/interface.txt 2>/dev/null; }
 if [ "${1:-}" = allowed ]; then allowed; exit; fi
 if [ "${1:-}" = stop ]; then
 	# Going down: which way, from the job systemd has queued for it. Nothing queued means

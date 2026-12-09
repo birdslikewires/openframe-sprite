@@ -44,7 +44,7 @@
 ##    share-add             a network share with music: the request line, then a line with its address (//server/folder, or \\server\folder), one with the user name and one with the password (both empty for a guest share). It's added to settings/shares.txt and mounted; if it can't be, it's taken out again, and the answer says why: helper.share_password, helper.share_missing, helper.share_unreachable or helper.share_failed.
 ##    share-remove          the request line, then a line with a share's address: taken out of settings/shares.txt, and unmounted
 ##    firmware-status       whether the firmware can be updated, from openframe-firmware's of-firmware-update --check (run once for each firmware package and firmware, as a job of its own, sprite-firmware-check, as it reads the chip), as key=value lines, then "ok": state (none: nothing to offer, as without the package or after a failed update; checking; pending: an update happens at the next start; current; update: one we can offer; unknown: firmware the updater doesn't know), firmware (what the check called it, such as o2-stock or 26.11.31), model (1 or 2), dismissed=yes (the owner has put the offer aside), sent (the date a copy of unknown firmware was sent). The answer's kept in $FWCHECK, which sprite-ping reads too
-##    firmware-apply        the owner said yes: the update is marked pending, as the firmware package does, and the OpenFrame restarts at once to make it (of-firmware-boot, before anything else starts, which first keeps a copy of the firmware as it was)
+##    firmware-apply        the owner said yes: the update is marked pending, as the owner's choice ("owner" in the mark, which of-firmware-boot needs before it replaces original firmware), and the OpenFrame restarts at once to make it (of-firmware-boot, before anything else starts, which first keeps a copy of the firmware as it was)
 ##    firmware-dismiss      the owner put the offer aside (dismissed=yes): About still has it
 ##    firmware-send         the owner said yes: the copy of unknown firmware the check kept (1 MB) goes to $FWSEND_URL, with the MACs, the model and its md5, answering once it's gone (sent=)
 ##
@@ -642,16 +642,22 @@ case "$CMD" in
 		elif [ -f "$TEMPLATE" ]; then
 			cp "$TEMPLATE" "$NEW"
 		fi
-		WAS=$(awk -v k="$KEY" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$NEW") # (what it was, for the ping's below)
-		if awk -v k="$KEY" 'index($0, k "=") == 1 { f = 1 } END { exit !f }' "$NEW"; then
-			awk -v k="$KEY" -v v="$VAL" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW"
+		# The key's lines however they're written by hand (any case, spaces around it and the "=", CRLF): every one is
+		# replaced, and what the last said is kept, lower case without quotes, for the ping's below. A new key goes on a
+		# line of its own, even after a last line with no newline.
+		KEYLINE='BEGIN { kr = tolower(k); gsub(/\./, "\\.", kr); re = "^[ \t]*" kr "[ \t]*=" }'
+		WAS=$(awk -v k="$KEY" "$KEYLINE"' { l = $0; sub(/\r$/, "", l) } match(tolower(l), re) { v = substr(l, RLENGTH + 1) } END { gsub(/^[ \t"]+|[ \t"]+$/, "", v); print tolower(v) }' "$NEW")
+		if awk -v k="$KEY" "$KEYLINE"' match(tolower($0), re) { f = 1 } END { exit !f }' "$NEW"; then
+			awk -v k="$KEY" -v v="$VAL" "$KEYLINE"' match(tolower($0), re) { print k "=" v; next } { print }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW"
 		else
+			[ -s "$NEW" ] && [ -n "$(tail -c 1 "$NEW")" ] && echo >> "$NEW"
 			echo "$KEY=$VAL" >> "$NEW"
 		fi
 		boot_write "$NEW" "$SETTINGS"
 		exec 8>&- # (the next set needn't wait for the restart)
 		# The ping (sprite-ping): its services check the setting each time they run (their ExecCondition). Turned off, a last one says so (event=off), so the console stops expecting it, and the one that pings as the unit goes down stops, saying nothing (nothing's going down). Turned on, one goes now (event=on), and that one starts again. Each sent as sprite-ping.service sends, as a throwaway user that can't see /boot, without waiting on it.
-		if [ "$KEY" = ping ] && { [ "$VAL" = no ] || [ "$WAS" = no ]; } && [ "$WAS" != "$VAL" ]; then
+		case "$WAS" in no|off|false|0) WASOFF=1 ;; *) WASOFF= ;; esac # (read as sprite-ping's allowed reads it)
+		if [ "$KEY" = ping ] && { { [ "$VAL" = no ] && [ -z "$WASOFF" ]; } || { [ "$VAL" != no ] && [ -n "$WASOFF" ]; }; }; then
 			[ "$VAL" = no ] && EV=off || EV=on
 			systemd-run --quiet --no-block --collect --unit="sprite-ping-$EV-$$" -p DynamicUser=yes -p InaccessiblePaths=-/boot -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /opt/sprite/libexec/sprite-ping "$EV" 2>/dev/null
 			if [ "$VAL" = no ]; then systemctl stop sprite-ping-stop.service 2>/dev/null
@@ -1061,7 +1067,8 @@ case "$CMD" in
 		# not while the check-in messages are off (sprite-ping's own test): an update gone wrong would go unseen
 		/opt/sprite/libexec/sprite-ping allowed || answer "error: helper.firmware_held"
 		# as the firmware package's postinst does: of-firmware-boot makes it at the next start, before anything else
-		touch "$FWDIR/pending" && sync || answer "error: helper.firmware_not_marked"
+		# "owner": the owner's choice, which of-firmware-boot needs before it replaces original firmware
+		echo owner > "$FWDIR/pending" && sync || answer "error: helper.firmware_not_marked"
 		systemctl enable --quiet of-firmware.service 2>/dev/null
 		systemctl --no-block reboot || answer "error: systemctl reboot failed"
 		answer ok
@@ -1072,6 +1079,8 @@ case "$CMD" in
 		answer ok
 		;;
 	firmware-send)
+		# not while the check-in messages are off: nothing goes to the update server then
+		/opt/sprite/libexec/sprite-ping allowed || answer "error: helper.firmware_held"
 		DUMP=$(fw_get dump)
 		[ "$(fw_get result)" = unknown ] && [ -n "$DUMP" ] && [ "$(stat -c %s "$DUMP" 2>/dev/null)" = 1048576 ] ||
 			answer "error: helper.firmware_nothing"

@@ -500,8 +500,9 @@ static char fw_name[48];   // About's Firmware line when the firmware doesn't sa
 static lv_obj_t *fw_box, *ab_fw_offer;
 static void fw_status_done(char *reply, void *data);
 // Firmware updates are held while the check-in messages are off (interface.txt's ping=no): without them, an update that left the unit unable to start would go unseen. The update isn't offered then, and About's Firmware line says so.
-static bool fw_held(void) { const char *v = settings_get("ping"); return v && !strcmp(v, "no"); }
-static enum fw_offer fw_offer_shown(void) { return fw_offer == FW_UPDATE && fw_held() ? FW_NONE : fw_offer; }
+static bool fw_held(void) { return settings_off("ping"); }
+// (and nothing's offered to send then either: with the check-in messages off, nothing goes to our server)
+static enum fw_offer fw_offer_shown(void) { return fw_held() ? FW_NONE : fw_offer; }
 static void fw_offer_open(void);
 static lv_obj_t *colour_sl[2][2]; // [Display, test patterns][warmth, greys]
 static lv_obj_t *colour_reset_btn;  // Display's Reset: both to the middle, dimmed while they're there
@@ -6284,8 +6285,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(tl, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(tl, lv_color_hex(C_DIM), 0);
 	// ... and a switch to stop them (interface.txt's ping=, yes unless no; sprite-ping's services check it), with what that means
-	const char *pv = settings_get("ping");
-	lv_obj_set_style_pad_right(switch_row(pa, STR_INFO_PING_SWITCH, !pv || strcmp(pv, "no"), ping_switched), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	lv_obj_set_style_pad_right(switch_row(pa, STR_INFO_PING_SWITCH, !settings_off("ping"), ping_switched), BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
 	lv_obj_t *pl = lv_label_create(pa);
 	lv_label_set_text(pl, STR_INFO_PING_OFF);
 	lv_obj_set_width(pl, LV_PCT(100));
