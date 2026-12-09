@@ -686,7 +686,7 @@ erase.failed = The OpenFrame wasn't erased
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = This software communicates with the update servers at openbeak.net. Our privacy notice is at birdslikewires.net/privacy.
+info.ping = This software communicates with the update servers at openbeak.net. A complete explanation of these messages and our privacy notice is at birdslikewires.net/privacy
 info.ping.switch = Send these messages
 info.ping.off = When turned off, the OpenFrame stops communicating with the update server operated by BirdsLikeWires. Software updates via GitHub still arrive, but firmware updates are disabled.
 
