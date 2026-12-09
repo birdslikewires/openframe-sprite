@@ -127,6 +127,7 @@ static struct {
 	uint64_t last_input_ms;
 	bool asleep;
 	bool covered; // the shell full screen over everything, an app's too (the screensaver)
+	bool shell_pill; // the shell's on a screen other than home: the home pill shows over it too (sprite_shell_pill)
 	struct sprite_app *saver; // a screensaver app: over everything once its window maps
 	// The fade to black before a screensaver app, over everything (see sprite_saver_fade)
 	struct wlr_scene_rect *fade;
@@ -460,7 +461,11 @@ static int handle_timer_cb(void *data) {
 static void handle_show(struct sprite_app *app) {
 	if (app == S.handle_app) return;
 	S.handle_app = app;
-	if (!app) return;
+	if (!app) { // the shell's: always at normal strength
+		wl_event_source_timer_update(S.handle_timer, 0);
+		wlr_scene_buffer_set_opacity(S.handle, SPRITE_HANDLE_NORMAL);
+		return;
+	}
 	wlr_scene_buffer_set_opacity(S.handle, SPRITE_HANDLE_NORMAL);
 	S.handle_from = SPRITE_HANDLE_NORMAL;
 	S.handle_to = app->handle;
@@ -519,6 +524,15 @@ static void focus_view(struct sprite_view *v) {
 	if (kb) wlr_seat_keyboard_notify_enter(S.seat, surface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
 }
 
+// Over an app, or a screen of the shell's other than home (Settings, the Shop, ...), with nothing of the shell's over either
+static bool handle_wanted(void) { return !S.covered && (S.fg || (!S.hold && S.shell_pill)); }
+
+void sprite_shell_pill(bool on) {
+	if (S.shell_pill == on) return;
+	S.shell_pill = on;
+	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
+}
+
 static void apply_foreground(void) {
 	struct sprite_view *v;
 	// Covered (the screensaver), only a screensaver app's windows show, and those over the shell:
@@ -543,7 +557,7 @@ static void apply_foreground(void) {
 	}
 	bool shell = (S.fg == NULL && S.hold == NULL) || bar || S.covered;
 	wlr_scene_node_set_enabled(&S.shell_node->node, shell);
-	wlr_scene_node_set_enabled(&S.handle->node, S.fg != NULL && !S.covered);
+	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
 	wlr_scene_node_raise_to_top(&S.handle->node);
 	if (S.fade) wlr_scene_node_raise_to_top(&S.fade->node);
 	splash_raise();
@@ -974,6 +988,12 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		S.app_press_home_x = middle;
 		forward_to_app(x, y, t);
 		wlr_seat_pointer_notify_button(S.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
+		return;
+	}
+	if (handle_wanted() && edge_dist(y) < SPRITE_EDGE_PX && fabs(x - SPRITE_W / 2.0) <= SPRITE_EDGE_HALF_W) {
+		wlr_log(WLR_INFO, "home from the %s edge, from the shell (y=%.0f)", S.home_bottom ? "bottom" : "top", y);
+		S.gesture = G_DONE; // as over an app, the rest of the stroke too
+		shell_go_home();
 		return;
 	}
 	S.gesture = G_SHELL;

@@ -180,6 +180,7 @@ void shell_set_bar_app(struct sprite_app *app); // an app is in front below the 
 void shell_frame(void);                       // the display wants a frame: draw what has changed
 void shell_notice(const char *text);          // a banner on the home screen
 bool shell_wake(void);                        // display sleep: a touch woke the screen (or lit the dark one); false if it couldn't be lit
+void shell_go_home(void);                     // the home pill, on any other of its screens
 bool shell_dark(void);                        // the screen's off in the dark (automatic brightness)
 void shell_screensaver_tap(void);             // a touch while the screensaver's up: it goes
 bool shell_clock_24(void);                    // the clock's a 24-hour one (Settings, Display)
@@ -222,6 +223,7 @@ void perf_render(double ms);                  // the shell drew a frame, taking 
 
 // main.c provides this for shell.c's flush callback
 void sprite_shell_damage(int x, int y, int w, int h, bool commit);
+void sprite_shell_pill(bool on); // the shell shows a screen other than home, with nothing over it: the home pill shows, and goes home
 
 // settings.c: settings/interface.txt on OF-BOOT
 void settings_load(void);

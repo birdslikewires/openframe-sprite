@@ -45,6 +45,7 @@
 // clock in the bar lines up with them.
 #define CONTENT_X 36
 #define CONTENT_TOP 20
+#define PILL_ROOM 35 // left clear at the bottom of every screen but home, for the home pill: its touch begins 20 above SPRITE_BOTTOM_REACH, 445 down
 // Every screen's back button (Home in Settings' rail, Settings on the Wi-Fi screen, and so
 // on) is in the same place, top left: BACK_X from the left, CONTENT_TOP below the bar, and the
 // one button height and one width (that of Settings' tabs), so it doesn't jump about from
@@ -257,9 +258,14 @@ static void refr_event(lv_event_t *e) {
 	}
 }
 
+// The home pill shows on every screen but home, as over the apps, while nothing's over it (a dialog, the pull-down, a sheet, calibration)
+static bool top_layer_free(void);
+static bool pill_wanted(void) { return visible && page_home && lv_obj_has_flag(page_home, LV_OBJ_FLAG_HIDDEN) && !sheet && !cal && top_layer_free(); }
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
 	// DIRECT mode: LVGL has already drawn into the shared buffer; just pass on the damage.
 	sprite_shell_damage(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), lv_display_flush_is_last(d));
+	if (lv_display_flush_is_last(d)) sprite_shell_pill(pill_wanted()); // (anything that changes it redraws)
 	lv_display_flush_ready(d);
 }
 
@@ -2272,6 +2278,7 @@ static void build_home(lv_obj_t *scr) {
 /* ---- settings ---- */
 
 static void back_clicked(lv_event_t *e) { show_page(page_home); }
+void shell_go_home(void) { show_page(page_home); }
 
 /* Brightness: one slider. Fixed, it's the level; automatic, it's a range with a knob at each
    end, the lowest and highest automatic brightness goes to (of-backlight's min and max, in
@@ -3048,7 +3055,8 @@ static lv_obj_t *list_page(lv_obj_t *scr) {
 	lv_obj_set_pos(p, 0, BAR_H);
 	lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_hor(p, CONTENT_X, 0);
-	lv_obj_set_style_pad_ver(p, CONTENT_TOP, 0);
+	lv_obj_set_style_pad_top(p, CONTENT_TOP, 0);
+	lv_obj_set_style_pad_bottom(p, PILL_ROOM, 0); // scrolled to its end, clear of the home pill
 	lv_obj_set_style_pad_row(p, ROW_GAP, 0);
 	lv_obj_set_scroll_dir(p, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(p, LV_SCROLLBAR_MODE_OFF);
@@ -3381,16 +3389,17 @@ static void build_wifi(lv_obj_t *scr) {
 
 /* ---- typing: a screen with one field and sprite's own keyboard under it ----
 
-   The keyboard fills the bottom of the screen: five rows of 48 px keys (the smallest touch
-   target), 6 px apart. Digits are always on the top row; one layer has the letters, one
+   The keyboard fills the bottom of the screen: five rows of 44 px keys, 5 px apart (as an
+   app's under the status bar, near enough), with room under them for the home pill. Digits are always on the top row; one layer has the letters, one
    every other printable ASCII character. Shift is for one letter, or tapped again, for all
    of them until it's tapped once more. A key acts as it's pressed, and only backspace
    repeats when held. */
 
-#define KB_KEY_H 48
-#define KB_GAP 6
+#define KB_KEY_H 44
+#define KB_GAP 5
 #define KB_ROWS 5
-#define KB_H (KB_ROWS * KB_KEY_H + (KB_ROWS + 1) * KB_GAP)
+#define KB_FOOT PILL_ROOM // under the keys, the home pill's
+#define KB_H (KB_ROWS * KB_KEY_H + KB_ROWS * KB_GAP + KB_FOOT)
 #define KB_SHIFT_KEY 31            // the index of shift in the letter layers (see kb_lower)
 
 static const char *kb_lower[] = {
@@ -3666,6 +3675,7 @@ static void build_entry(lv_obj_t *scr) {
 	lv_obj_set_style_border_width(kb, 0, 0);
 	lv_obj_set_style_radius(kb, 0, 0);
 	lv_obj_set_style_pad_all(kb, KB_GAP, 0);
+	lv_obj_set_style_pad_bottom(kb, KB_FOOT, 0);
 	lv_obj_set_style_pad_row(kb, KB_GAP, 0);
 	lv_obj_set_style_pad_column(kb, KB_GAP, 0);
 	lv_obj_set_style_bg_color(kb, lv_color_hex(C_BUTTON_OTHER), LV_PART_ITEMS);
@@ -5100,7 +5110,7 @@ static lv_obj_t *panel_new(lv_obj_t *page) {
 	lv_obj_set_style_pad_left(p, CONTENT_X - 8, 0);
 	lv_obj_set_style_pad_right(p, CONTENT_X, 0);
 	lv_obj_set_style_pad_top(p, CONTENT_TOP, 0);
-	lv_obj_set_style_pad_bottom(p, CONTENT_TOP, 0); // scrolled to its end, as far from the bottom as it starts from the top
+	lv_obj_set_style_pad_bottom(p, PILL_ROOM, 0); // scrolled to its end, clear of the home pill
 	lv_obj_set_style_pad_row(p, ROW_GAP, 0);
 	lv_obj_set_scroll_dir(p, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(p, LV_SCROLLBAR_MODE_OFF);
