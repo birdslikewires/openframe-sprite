@@ -686,17 +686,17 @@ erase.failed = The OpenFrame wasn't erased
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
-info.ping = This software communicates with the update servers at openbeak.net. This helps us see how many OpenFrames are still running, and whether they're able to accept updates. These messages describe the device only, not you or your network. Our privacy notice is at birdslikewires.net/privacy.
+info.ping = This software communicates with the update servers at openbeak.net. Our privacy notice is at birdslikewires.net/privacy.
 info.ping.switch = Send these messages
 info.ping.off = When turned off, the OpenFrame stops communicating with the update server operated by BirdsLikeWires. Software updates via GitHub still arrive, but firmware updates are disabled.
 
 # The open source software the OpenFrame system is built on, at the foot of About, with a button that lists their licences
 oss.head = OPEN SOURCE
-oss.note = This system was built using open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons.
+oss.note = This system was built using fantastic open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons. Many thanks to all the contributors who make these things possible.
 oss.button = Licences
 oss.title = Open source licences
 # One line each: what it is, its licence, whose it is. Each licence's full text is in /usr/share/doc on the OpenFrame (the package's copyright file).
-oss.list = The OpenFrame's interface · GNU General Public License 3 or later · BirdsLikeWires\nLinux · GNU General Public License 2\nDebian · each part under its own licence\nLVGL · MIT License · LVGL Kft\nwlroots · MIT License · the wlroots contributors\nXwayland · MIT License · the X.Org Foundation and others\nSDL and sdl12-compat · zlib License · Sam Lantinga\nLucide icons · ISC License · Lucide Icons and Contributors, some from Feather (MIT License, Cole Bemis)\nMontserrat · SIL Open Font License 1.1 · the Montserrat Project Authors\nFont Awesome Free 5 · SIL Open Font License 1.1 and Creative Commons Attribution 4.0 · Fonticons, Inc.\nQR Code generator · MIT License · Project Nayuki\n\nEach licence's full text is on the OpenFrame, in /usr/share/doc. Apps from the Shop show their own licences on their pages there.
+oss.list = Sprite Interface · GNU General Public License 3 or later · BirdsLikeWires\nLinux · GNU General Public License 2\nDebian · each part under its own licence\nLVGL · MIT License · LVGL Kft\nwlroots · MIT License · the wlroots contributors\nXwayland · MIT License · the X.Org Foundation and others\nSDL and sdl12-compat · zlib License · Sam Lantinga\nLucide icons · ISC License · Lucide Icons and Contributors, some from Feather (MIT License, Cole Bemis)\nMontserrat · SIL Open Font License 1.1 · the Montserrat Project Authors\nFont Awesome Free 5 · SIL Open Font License 1.1 and Creative Commons Attribution 4.0 · Fonticons, Inc.\nQR Code generator · MIT License · Project Nayuki\n\nEach licence's full text is on the OpenFrame, in /usr/share/doc. Apps from the Shop show their own licences there.
 
 ## Power
 # Drawn down from the status bar, which has Screen off, Restart and Power off
