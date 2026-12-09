@@ -4447,7 +4447,10 @@ static bool upd_folded(const char *pkg, bool scripts_listed) {
 static lv_obj_t *upd_row(const char *name, const char *what, bool done) {
 	lv_obj_t *r = lv_obj_create(upd_list);
 	lv_obj_remove_style_all(r);
-	lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
+	// as tall as a pressable row (row_pressable), so a row with nothing behind it (Debian's,
+	// the firmware's restart) has its text as far below its heading as the others (a minimum
+	// height instead put all the extra below the text)
+	lv_obj_set_size(r, LV_PCT(100), ROW_H);
 	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
