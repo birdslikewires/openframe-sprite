@@ -212,6 +212,7 @@ void sprite_set_colour(int warmth, int greys); // main.c: the screen's white thi
 void sprite_set_covered(bool covered); // the shell over everything, an app's too (the screensaver)
 void sprite_saver_start(struct sprite_app *app); // a screensaver app over everything, once it shows
 void sprite_saver_end(void);                  // and closed (a touch, or the screen going off)
+void sprite_saver_resume(struct sprite_app *app); // started again as the screen wakes, black over everything till it shows
 void sprite_saver_fade(void (*then)(void));   // black faded in over everything, then then() (which starts a screensaver app under it); it goes once the app shows
 bool sprite_saver_fading(void);               // that black is up
 

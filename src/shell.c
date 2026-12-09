@@ -5221,22 +5221,36 @@ static void idle_tick(lv_timer_t *t) {
 	if (sleep_min && !sleeping && idle >= (uint64_t)sleep_min * 60000) sleep_now();
 }
 
-// The screensaver up: the flip clock, and over it Now Playing while something plays, or else the app chosen, once it shows
+// The screensaver up: the flip clock, and over it Now Playing while something plays, or else the app chosen, once it shows.
+// Now Playing opened from the bar's note goes first when it isn't to be the screensaver: the one chosen comes in its place
 static void saver_begin(void) {
+	if (!saver_np()) nowplaying_close();
 	screensaver_start();
 	if (saver_np()) nowplaying_saver(true);
 	if (!nowplaying_shown()) sprite_saver_start(saver_app());
 }
 
-// The screen off now (display sleep, or Screen off in the pull-down), if of-backlight's service takes it
+// The screen off now (display sleep, or Screen off in the pull-down), if of-backlight's service
+// takes it. What's showing stays till the backlight's out (its fade, once of-backlight has the
+// ask), so nothing's seen changing as it goes; then the screensaver app stops and Now Playing
+// goes, there being nothing to draw for in the dark (the flip clock costs nothing)
+#define SLEEP_SETTLE_MS 1500
+static lv_timer_t *sleep_settle;
+static void slept(lv_timer_t *t) {
+	sleep_settle = NULL; // (a timer that runs once, gone after this)
+	if (!sleeping) return;
+	sprite_saver_end();
+	nowplaying_asleep(true);
+}
 static bool sleep_now(void) {
 	if (sleeping || !sysinfo_backlight_request("sleep")) return false;
 	sleeping = true;
 	sprite_set_asleep(true);
-	sprite_saver_end(); // nothing to draw for in the dark (the flip clock costs nothing)
-	nowplaying_asleep(true);
 	bar_vol_hide();
 	pull_dismiss();
+	if (sleep_settle) lv_timer_delete(sleep_settle);
+	sleep_settle = lv_timer_create(slept, SLEEP_SETTLE_MS, NULL);
+	lv_timer_set_repeat_count(sleep_settle, 1);
 	return true;
 }
 
@@ -5244,9 +5258,10 @@ static void np_woken(void);
 
 // A touch on the dark screen. Asleep (display sleep): it lights again at what it went off
 // from. The screensaver, if it was up (the touch is a glance at the clock: another ends it),
-// its app started again (stopped as the screen went off); else whatever was showing. Off in
-// the dark: lit for a glance. True if the touch is taken for that (false: dark, but nothing
-// could light it, so it goes through).
+// its app started again (stopped as the screen went off), black till it shows rather than the
+// flip clock it covers; else whatever was showing. Touched as it was going off, nothing's
+// stopped yet, and it lights as it was. Off in the dark: lit for a glance. True if the touch
+// is taken for that (false: dark, but nothing could light it, so it goes through).
 bool shell_wake(void) {
 	if (!sleeping) {
 		if (!glance()) return false;
@@ -5254,13 +5269,17 @@ bool shell_wake(void) {
 		return true;
 	}
 	sleeping = false;
+	if (sleep_settle) {
+		lv_timer_delete(sleep_settle);
+		sleep_settle = NULL;
+	}
 	sysinfo_backlight_request("wake");
 	// of-backlight takes a wake in the dark as a glance, so it's asked again while the screen's used, as for one
 	glancing = true;
 	glance_asked = lv_tick_get();
 	nowplaying_asleep(false);
 	np_woken();
-	if (screensaver_active() && !nowplaying_shown()) sprite_saver_start(saver_app());
+	if (screensaver_active() && !nowplaying_shown()) sprite_saver_resume(saver_app());
 	sprite_request_frame();
 	return true;
 }

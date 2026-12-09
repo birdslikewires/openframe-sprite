@@ -306,6 +306,27 @@ void sprite_saver_start(struct sprite_app *app) {
 	apply_foreground();
 	if (S.saver_kept && !app->saver_told) fade_lift(0); // showing already, as it was
 }
+// Waking to a screensaver app that was stopped as the screen went off: black at once, over
+// everything, till it shows again (or FADE_HOLD_MS), rather than the flip clock it covers as it
+// starts. One still running (it went off as the screen was going) is left as it is.
+void sprite_saver_resume(struct sprite_app *app) {
+	if (!app || S.saver) return;
+	if (!S.fade) {
+		float black[4] = { 0, 0, 0, 1 };
+		S.fade = wlr_scene_rect_create(&S.scene->tree, SPRITE_W, SPRITE_H, black);
+		S.fade_timer = S.fade ? wl_event_loop_add_timer(S.loop, fade_step, NULL) : NULL;
+		if (!S.fade_timer) fade_gone();
+		else {
+			S.fade_from = S.fade_to = 1;
+			S.fade_ms = FADE_OUT_MS;
+			S.fade_t0 = mono_ms() - FADE_OUT_MS;
+			S.fade_then = NULL;
+			S.fade_held = true; // (lifted as it shows; fade_step lifts it anyway after the hold)
+			wl_event_source_timer_update(S.fade_timer, FADE_HOLD_MS);
+		}
+	}
+	sprite_saver_start(app); // (raises the black above everything, as apply_foreground does)
+}
 void sprite_saver_end(void) {
 	struct sprite_app *a = S.saver;
 	if (S.fade) fade_lift(0); // (a touch during the fade, or before the app showed)
