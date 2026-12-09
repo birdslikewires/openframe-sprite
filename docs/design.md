@@ -288,6 +288,8 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
   and SDL apps go through Xwayland. Or **below the bar** (`bar=yes`, 800×440): small apps
   that are part of the OpenFrame's everyday use (a calculator) keep the bar, with their name
   as its title, so they feel part of Sprite; whole-screen ones (a clock, HamClock) take it all.
+  One below the bar can ask to be full screen for a while (Photos, showing a photo): it is from
+  the frame it commits at 800×480, so the bar never shows over a half-drawn screen.
 - **A manifest** gives the name (keep it short; two lines of 16 px fit about 28 characters),
   a `color=` for the icon, and an icon glyph keyword.
 - **`handle=faint` or `handle=hidden`** for apps whose content needs the bottom edge clear.

@@ -188,6 +188,8 @@ bool sprite_sleep_inhibited(void) {
 }
 void sprite_set_asleep(bool asleep) { S.asleep = asleep; }
 static void apply_foreground(void);
+// An app that keeps the bar above it (bar=yes), and isn't full screen just now (view_sync_full)
+static bool keeps_bar(struct sprite_app *a) { return a && a->bar && !a->full; }
 static void splash_raise(void);
 static void fade_lift(int delay_ms);
 
@@ -547,7 +549,7 @@ static void apply_foreground(void) {
 	}
 	// An app that keeps the bar (bar=yes) has the shell's top strip above it: only that strip is
 	// shown, so nothing is composited under the app.
-	bool bar = S.fg && S.fg->bar && !S.covered;
+	bool bar = keeps_bar(S.fg) && !S.covered;
 	if (bar) {
 		wlr_scene_buffer_set_source_box(S.shell_node, &(struct wlr_fbox){ 0, 0, SPRITE_W, SPRITE_BAR_H });
 		wlr_scene_buffer_set_dest_size(S.shell_node, SPRITE_W, SPRITE_BAR_H);
@@ -677,13 +679,25 @@ static void view_unmapped(struct sprite_view *v) {
 
 /* ---- xdg-shell ---- */
 
-// Where an app's windows start: below the bar if it keeps it (bar=yes), else at the top.
-static int app_top(struct sprite_app *a) { return a && a->bar ? SPRITE_BAR_H : 0; }
+// Where an app's windows start: below the bar if it keeps it (bar=yes, and not full screen for now), else at the top.
+static int app_top(struct sprite_app *a) { return keeps_bar(a) ? SPRITE_BAR_H : 0; }
+
+// An app that keeps the bar can ask to be full screen for a while (xdg_request_fullscreen): it is, the bar gone, from the
+// frame it commits at that size, so nothing shows in between. True if that changed.
+static bool view_sync_full(struct sprite_view *v) {
+	struct sprite_app *a = v->app;
+	if (!a || !a->bar || !v->primary || a->full == v->xdg->current.fullscreen) return false;
+	a->full = v->xdg->current.fullscreen;
+	wlr_log(WLR_INFO, "%s %s", a->name, a->full ? "full screen" : "under the bar again");
+	wlr_scene_node_set_position(&v->tree->node, 0, app_top(a));
+	return true;
+}
 
 static void xdg_map(struct wl_listener *l, void *data) {
 	struct sprite_view *v = wl_container_of(l, v, map);
 	v->primary = v->xdg->parent == NULL; // a parent can be set after creation
 	if (!v->app) v->app = apps_for_pid(view_pid(v));
+	view_sync_full(v);
 	wlr_scene_node_set_position(&v->tree->node, 0, app_top(v->app));
 	view_mapped(v);
 }
@@ -696,21 +710,34 @@ static void xdg_commit(struct wl_listener *l, void *data) {
 	struct sprite_view *v = wl_container_of(l, v, commit);
 	if (v->xdg->base->initial_commit) {
 		if (!v->app) v->app = apps_for_pid(view_pid(v));
-		int top = app_top(v->app);
+		// (one that keeps the bar may ask to start full screen: the screensaver)
+		int top = v->app && v->app->bar && !v->xdg->requested.fullscreen ? SPRITE_BAR_H : 0;
 		wlr_xdg_toplevel_set_size(v->xdg, SPRITE_W, SPRITE_H - top);
 		// below the bar it's the whole space it has, not the whole screen
 		if (top) wlr_xdg_toplevel_set_maximized(v->xdg, true);
 		else wlr_xdg_toplevel_set_fullscreen(v->xdg, true);
+		return;
 	}
+	if (v->tree && view_sync_full(v) && v->mapped) apply_foreground();
 }
 
 static void xdg_request_fullscreen(struct wl_listener *l, void *data) {
 	struct sprite_view *v = wl_container_of(l, v, request_fullscreen);
-	if (v->xdg->base->initialized) wlr_xdg_surface_schedule_configure(v->xdg->base);
+	if (!v->xdg->base->initialized) return; // (asked before it's first shown: xdg_commit sees to it)
+	// One that keeps the bar may have the whole screen while it asks (and the bar again after); the rest are full
+	// screen anyway. Either way, an answer.
+	if (v->app && v->app->bar && v->primary) {
+		bool fs = v->xdg->requested.fullscreen;
+		wlr_xdg_toplevel_set_size(v->xdg, SPRITE_W, fs ? SPRITE_H : SPRITE_H - SPRITE_BAR_H);
+		wlr_xdg_toplevel_set_maximized(v->xdg, !fs);
+		wlr_xdg_toplevel_set_fullscreen(v->xdg, fs);
+	}
+	wlr_xdg_surface_schedule_configure(v->xdg->base);
 }
 
 static void xdg_destroy(struct wl_listener *l, void *data) {
 	struct sprite_view *v = wl_container_of(l, v, destroy);
+	if (v->app && v->primary) v->app->full = false; // (under the bar, next time)
 	if (v->app && v->app->view == v) v->app->view = NULL;
 	wl_list_remove(&v->map.link);
 	wl_list_remove(&v->unmap.link);
@@ -977,7 +1004,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 			sprite_go_home();
 			return;
 		}
-		if (S.fg->bar && y < SPRITE_BAR_H) { // the bar above it is the shell's
+		if (keeps_bar(S.fg) && y < SPRITE_BAR_H) { // the bar above it is the shell's
 			S.gesture = G_SHELL;
 			shell_pointer((int)x, (int)y, true);
 			return;
