@@ -15,8 +15,8 @@ clock=24h
 seconds=no
 
 # The screensaver, a flip clock, comes on once the screen's been left untouched this many
-# minutes: screensaver=5 (the default), or 0 (never), 1, 2, 10, 15, 30 or 60. A tap ends it.
-screensaver=5
+# minutes: screensaver=10 (the default), or 0 (never), 1, 2, 5, 15, 30 or 60. A tap ends it.
+screensaver=10
 
 # The screensaver: empty for the flip clock, or the id of a screensaver app from the Shop (the
 # name of its file in /usr/share/sprite/apps, without .app)
@@ -34,10 +34,10 @@ warmth=
 # The screen's greys against its white: warmer (to 50) or cooler (to -50) than the OpenFrame's own (empty, or 0, for the OpenFrame's own). Settings on the screen changes this too.
 greys=
 
-# The screen turns off once it's been left untouched this many minutes: sleep=0 (never, the
-# default), 1, 2, 5, 10, 15, 30 or 60. A tap turns it back on, at the screensaver if it was
+# The screen turns off once it's been left untouched this many minutes: sleep=30 (the default),
+# or 0 (never), 1, 2, 5, 10, 15 or 60. A tap turns it back on, at the screensaver if it was
 # showing (another tap ends that). Settings on the screen changes this too.
-sleep=0
+sleep=30
 
 # The keyboard's layout, for a keyboard plugged into the OpenFrame: us, ie (Irish), de, fr, es, it, nl, pt, se, no, dk, fi, ch (Swiss) or be (Belgian); empty for UK. Settings on the screen changes this too.
 keyboard=

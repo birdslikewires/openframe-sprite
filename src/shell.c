@@ -5177,7 +5177,7 @@ static lv_obj_t *settings_panel_new(int t) { return tab_panel[t] = panel_new(pag
    (main.c) ---- */
 
 static const int idle_steps[] = { 0, 1, 2, 5, 10, 15, 30, 60 }; // minutes; 0: never
-static int ss_min = 5, sleep_min;
+static int ss_min = 10, sleep_min = 30; // the defaults, till interface.txt says otherwise: the flip clock after 10 minutes and the screen off after 30, so both are found without being told about
 static bool sleeping;
 static char saver_id[64]; // the screensaver app chosen (interface.txt's saver=), or "": the flip clock
 static bool np_on = true; // Now Playing in place of the screensaver while something plays, and by itself as it starts (interface.txt's nowplaying=, yes unless no)
