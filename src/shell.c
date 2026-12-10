@@ -1593,6 +1593,58 @@ static void oss_open(lv_event_t *e) {
 	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
 }
 
+// Supporting BirdsLikeWires (About, above Open source): the support page's address as a QR code, as there's no browser here
+#define SUPPORT_QR 150
+#define SUPPORT_QR_MARGIN 8
+static void support_open(lv_event_t *e) {
+	lv_obj_t *card = dialog_open(NULL, STR_SUPPORT_TITLE, NULL, true);
+	lv_obj_set_width(card, 600);
+	lv_obj_t *w = lv_obj_create(card);
+	lv_obj_remove_style_all(w);
+	lv_obj_set_size(w, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(w, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(w, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(w, 24, 0);
+	lv_obj_remove_flag(w, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *qbox = lv_obj_create(w); // the white margin a phone needs round it
+	lv_obj_remove_style_all(qbox);
+	lv_obj_set_size(qbox, SUPPORT_QR + 2 * SUPPORT_QR_MARGIN, SUPPORT_QR + 2 * SUPPORT_QR_MARGIN);
+	lv_obj_set_style_bg_color(qbox, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(qbox, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(qbox, 8, 0);
+	lv_obj_remove_flag(qbox, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *qr = lv_qrcode_create(qbox);
+	lv_qrcode_set_size(qr, SUPPORT_QR);
+	lv_qrcode_set_dark_color(qr, lv_color_black());
+	lv_qrcode_set_light_color(qr, lv_color_white());
+	lv_qrcode_update(qr, STR_SUPPORT_URL, strlen(STR_SUPPORT_URL));
+	lv_obj_center(qr);
+	lv_obj_t *c = lv_obj_create(w);
+	lv_obj_remove_style_all(c);
+	lv_obj_set_height(c, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(c, 1);
+	lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(c, 12, 0);
+	lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *l = lv_label_create(c);
+	lv_label_set_text(l, STR_SUPPORT_SCAN);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l, LV_PCT(100));
+	lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
+	l = lv_label_create(c);
+	lv_label_set_text(l, STR_SUPPORT_URL + strlen("https://")); // (as people say it)
+	lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(l, LV_PCT(100));
+	lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+	l = lv_label_create(c);
+	lv_label_set_text(l, STR_SUPPORT_THANKS);
+	lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
+	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+}
+
 // About's switch for the check-in messages (sprite-ping): interface.txt's ping=, which its services check each time
 static void fw_show(void);
 static void ping_switched(lv_event_t *e) {
@@ -6325,6 +6377,14 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_width(pl, LV_PCT(100));
 	lv_obj_set_style_text_font(pl, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(pl, lv_color_hex(C_DIM), 0);
+	// Support: a note, and a button showing the support page as a QR code (support_open)
+	section(pa, STR_SUPPORT_HEAD);
+	lv_obj_t *sl = lv_label_create(pa);
+	lv_label_set_text(sl, STR_SUPPORT_NOTE);
+	lv_obj_set_width(sl, LV_PCT(100));
+	lv_obj_set_style_text_font(sl, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(sl, lv_color_hex(C_DIM), 0);
+	button(button_row(pa), STR_SUPPORT_BUTTON, BUTTON_OTHER, support_open, NULL);
 	// Open source: what it's built on, and a button listing their licences (oss_open)
 	section(pa, STR_OSS_HEAD);
 	lv_obj_t *ol = lv_label_create(pa);

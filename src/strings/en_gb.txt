@@ -690,6 +690,19 @@ info.ping = This software communicates with the update servers at openbeak.net. 
 info.ping.switch = Send these messages
 info.ping.off = When turned off, the OpenFrame stops communicating with the update server operated by BirdsLikeWires. Software updates via GitHub still arrive, but firmware updates are disabled.
 
+# Supporting BirdsLikeWires, near the foot of About, with a button that shows the support page's address as a QR code
+support.head = SUPPORT
+support.note = The OpenFrame's software is free, and always will be. If you'd like to help with its running costs, you can support BirdsLikeWires.
+# Button
+support.button = Show code
+# Title
+support.title = Support BirdsLikeWires
+support.scan = Scan the code with your phone's camera, or go to this address.
+# The page the code goes to (on screen too)
+support.url = https://birdslikewires.net/support
+# Under the address
+support.thanks = Thanks!
+
 # The open source software the OpenFrame system is built on, at the foot of About, with a button that lists their licences
 oss.head = OPEN SOURCE
 oss.note = This system was built using fantastic open source software, including Debian, Linux, LVGL, wlroots and Lucide's icons. Many thanks to all the contributors who make these things possible.
