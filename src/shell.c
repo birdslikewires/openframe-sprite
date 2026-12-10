@@ -2172,14 +2172,18 @@ static void tile_lift(lv_obj_t *tile, struct sprite_app *a) {
 	drag = DRAG_TILE;
 	drag_x0 = ptr_x;
 	drag_y0 = ptr_y;
-	// a copy of the icon, over everything, to carry about; the tile itself fades
+	// a copy of the icon, over everything, to carry about, faded as the tile's name is, so the
+	// whole tile dims as it lifts; the tile's own icon (its first child, from make_cell) is hidden
+	// meanwhile, or the two faded icons over each other would look brighter than the name
 	floater = lv_obj_create(lv_layer_top());
 	lv_obj_remove_style_all(floater);
 	lv_obj_set_size(floater, TILE_W, TILE_H);
 	lv_obj_set_pos(floater, ptr_x - lift_dx, ptr_y - lift_dy);
 	lv_obj_remove_flag(floater, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	make_badge(floater, a);
+	lv_obj_set_style_opa(floater, LV_OPA_30, 0);
 	lv_obj_set_style_opa(tile, LV_OPA_30, 0);
+	lv_obj_add_flag(lv_obj_get_child(tile, 0), LV_OBJ_FLAG_HIDDEN);
 	// where it would land: lit like a pressed cell
 	marker = lv_obj_create(lv_obj_get_parent(tile));
 	lv_obj_remove_style_all(marker);
@@ -2216,6 +2220,7 @@ static void tile_drop(bool place) {
 	struct sprite_app *a = lift_app;
 	if (place && !lift_moved) {
 		lv_obj_set_style_opa(lift_tile, LV_OPA_COVER, 0);
+		lv_obj_remove_flag(lv_obj_get_child(lift_tile, 0), LV_OBJ_FLAG_HIDDEN);
 		shell_apps_changed(); // takes the empty page away again
 		open_sheet(a);
 		return;
