@@ -66,13 +66,9 @@
 #define TILE_H 140
 #define ICON_SIZE 88
 #define ICON_RADIUS 18                                      // ICON_SIZE x RADIUS_RATIO
-#define ICON_TOP 10                                         // room for the startup ring inside the cell
+#define ICON_TOP 10                                         // the icon, inside the cell's press highlight
 #define LABEL_GAP 6
 #define LABEL_H 36                                          // two lines of 16 px Montserrat (18 px each)
-#define STARTUP_RING_W 3                                    // the startup app's ring
-#define STARTUP_RING_PAD 2
-_Static_assert(ICON_TOP - STARTUP_RING_W - STARTUP_RING_PAD >= 5, "the startup ring sits inside the press highlight");
-_Static_assert(STARTUP_RING_W + STARTUP_RING_PAD < LABEL_GAP, "the startup ring clears the label");
 _Static_assert(ICON_TOP + ICON_SIZE + LABEL_GAP + LABEL_H <= TILE_H, "the cell holds its icon and label");
 #define PER_PAGE (GRID_COLS * GRID_ROWS)                    // further apps go on further pages
 _Static_assert(GRID_PAD_X + (TILE_W - ICON_SIZE) / 2 == CONTENT_X, "the grid's first icon is at CONTENT_X");
@@ -1746,7 +1742,8 @@ static void tile_long_pressed(lv_event_t *e) {
 
 /* ---- the home grid, in pages ---- */
 
-// An app's icon: a rounded square of its colour, with a white glyph.
+// An app's icon: a rounded square of its colour, with a white glyph, and a running app's dot
+// (green with a window, amber while starting), so the copy a held tile lifts has it too.
 static lv_obj_t *make_badge(lv_obj_t *cell, const struct sprite_app *a) {
 	lv_obj_t *badge = lv_obj_create(cell);
 	lv_obj_remove_style_all(badge);
@@ -1763,6 +1760,17 @@ static lv_obj_t *make_badge(lv_obj_t *cell, const struct sprite_app *a) {
 	lv_obj_set_style_text_font(icon, font, 0);
 	lv_obj_set_style_text_color(icon, lv_color_white(), 0);
 	lv_obj_center(icon);
+	if (a->pid || a->pending) {
+		lv_obj_t *dot = lv_obj_create(badge);
+		lv_obj_remove_style_all(dot);
+		lv_obj_set_size(dot, 12, 12);
+		lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(dot, lv_color_hex(a->view ? 0x45d483 : C_WARN), 0);
+		lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+		lv_obj_set_style_border_color(dot, lv_color_white(), 0);
+		lv_obj_set_style_border_width(dot, 2, 0);
+		lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -6, 6);
+	}
 	return badge;
 }
 
@@ -1776,27 +1784,7 @@ static lv_obj_t *make_cell(lv_obj_t *page, struct sprite_app *a) {
 	lv_obj_add_event_cb(tile, tile_clicked, LV_EVENT_SHORT_CLICKED, a);
 	lv_obj_add_event_cb(tile, tile_long_pressed, LV_EVENT_LONG_PRESSED, a);
 
-	lv_obj_t *badge = make_badge(tile, a);
-
-	if (a->pid || a->pending) { // running dot: green with a window, amber while starting
-		lv_obj_t *dot = lv_obj_create(badge);
-		lv_obj_remove_style_all(dot);
-		lv_obj_set_size(dot, 12, 12);
-		lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_color(dot, lv_color_hex(a->view ? 0x45d483 : C_WARN), 0);
-		lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-		lv_obj_set_style_border_color(dot, lv_color_white(), 0);
-		lv_obj_set_style_border_width(dot, 2, 0);
-		lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -6, 6);
-	}
-
-	// The app that opens at startup (only ever one): an accent ring round its icon, 2 px out
-	// from it, inside the cell, so the press highlight takes it in with room to spare.
-	if (a == apps_autostart()) {
-		lv_obj_set_style_outline_color(badge, lv_color_hex(C_ACCENT), 0);
-		lv_obj_set_style_outline_width(badge, STARTUP_RING_W, 0);
-		lv_obj_set_style_outline_pad(badge, STARTUP_RING_PAD, 0);
-	}
+	make_badge(tile, a);
 
 	lv_obj_t *name = lv_label_create(tile);
 	lv_label_set_text(name, a->name);

@@ -97,9 +97,8 @@ page: from the gear, or the network icons for its Network tab.
 - **Labels** start 6 px below the icon: 16 px text, centred, up to two lines (36 px), ending in "..."
   beyond that.
 - **A running app** has a 12 px dot on its icon's top-right corner: green with a window,
-  amber while starting. **The startup app** (there's only ever one) has a 3 px ring in the
-  accent colour round its icon, 2 px out from it. It sits inside the cell, 5 px from its top,
-  so the press highlight takes it in.
+  amber while starting. It's part of the icon, so a held tile's lifted copy has it too. The
+  startup app isn't marked: its owner chose it.
 - **A press** lightens the whole cell (white at 20%, with the 18 px radius).
 
 ## 5. Pages and motion

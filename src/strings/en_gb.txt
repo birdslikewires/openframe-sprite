@@ -74,7 +74,7 @@ app.close = Close
 # Switch on the touch-and-hold sheet
 app.open_at_startup = Open at startup
 # Under that switch
-app.open_at_startup_note = One app can be chosen to launch automatically.
+app.open_at_startup_note = One app can launch automatically.
 # Toast when an app won't start. %s is its name
 app.couldnt_open = %s couldn't be opened
 # Toast when an app keeps failing. %s is its name
