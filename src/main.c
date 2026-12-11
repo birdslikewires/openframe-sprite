@@ -97,6 +97,14 @@ static struct {
 	struct sprite_app *handle_app;   // the app the handle was last shown for
 	struct shell_buffer shellbuf;
 	pixman_region32_t shell_damage;
+	// The power pull-down over an app that keeps the bar (sprite_shell_pull): how far down its
+	// panel reaches (-1: not out) and the dimming under it, a black over the app, and the panel's
+	// round lower corners, drawn over the app
+	int pull_shown;
+	uint8_t pull_dim_opa;
+	struct wlr_scene_rect *pull_dim;
+	struct wlr_scene_buffer *pull_edge;
+	struct shell_buffer pull_edgebuf;
 	struct wlr_xdg_shell *xdg_shell;
 	struct wlr_xwayland *xwayland;
 	struct wlr_cursor *cursor;
@@ -434,6 +442,26 @@ static void draw_handle(uint32_t *px, int w, int h) {
 	}
 }
 
+// The power pull-down's lower edge over an app: its two round corners, anti-aliased, in
+// premultiplied ARGB, so the app shows (dimmed) outside them. Above the edge the shell's own
+// picture of the panel shows.
+static void draw_pull_edge(uint32_t *px) {
+	const int w = SPRITE_W, r = SPRITE_PULL_R;
+	const uint32_t c = SPRITE_C_CARD;
+	for (int y = 0; y < r; y++) {
+		for (int x = 0; x < w; x++) {
+			// distance from the corners' centres (on the edge's top line), minus the radius: <0 inside
+			double cx = x + 0.5, cy = y + 0.5;
+			double ex = cx < r ? r : cx > w - r ? w - r : cx;
+			double d = hypot(cx - ex, cy) - r;
+			double a = d <= -0.5 ? 1.0 : d >= 0.5 ? 0.0 : 0.5 - d;
+			uint32_t A = (uint32_t)(a * 255 + 0.5);
+			uint32_t R = (uint32_t)((c >> 16 & 0xff) * a + 0.5), G = (uint32_t)((c >> 8 & 0xff) * a + 0.5), B = (uint32_t)((c & 0xff) * a + 0.5);
+			px[y * w + x] = A << 24 | R << 16 | G << 8 | B;
+		}
+	}
+}
+
 void sprite_shell_damage(int x, int y, int w, int h, bool commit) {
 	pixman_region32_union_rect(&S.shell_damage, &S.shell_damage, x, y, w, h);
 	if (!commit) return;
@@ -530,12 +558,48 @@ static void focus_view(struct sprite_view *v) {
 
 // Over an app, or a screen of the shell's other than home (Settings, the Shop, ...), with nothing of the shell's over either
 static bool pill_off(void) { return S.fg && S.fg->view && S.fg->view->pill_off; } // (taken away by the app in front)
-static bool handle_wanted(void) { return !S.covered && (S.fg ? !pill_off() : !S.hold && S.shell_pill); }
+static bool handle_wanted(void) { return !S.covered && (S.fg ? !pill_off() && S.pull_shown < 0 : !S.hold && S.shell_pill); }
 
 void sprite_shell_pill(bool on) {
 	if (S.shell_pill == on) return;
 	S.shell_pill = on;
 	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
+}
+
+// How much of the shell shows over an app that keeps the bar (bar=yes): the bar, or while the
+// power pull-down's out, down to its panel's lower edge, with the app dimmed below that and the
+// panel's round corners over it. Else all of the shell, if it shows at all.
+static void shell_box(bool bar) {
+	if (!bar) S.pull_shown = -1; // (the shell's own pull-down, if it's out, is over all of the shell)
+	bool pull = S.pull_shown >= 0;
+	if (bar) {
+		int h = pull ? S.pull_shown - SPRITE_PULL_R : SPRITE_BAR_H;
+		if (h < SPRITE_BAR_H) h = SPRITE_BAR_H;
+		wlr_scene_buffer_set_source_box(S.shell_node, &(struct wlr_fbox){ 0, 0, SPRITE_W, h });
+		wlr_scene_buffer_set_dest_size(S.shell_node, SPRITE_W, h);
+	} else {
+		wlr_scene_buffer_set_source_box(S.shell_node, NULL);
+		wlr_scene_buffer_set_dest_size(S.shell_node, 0, 0);
+	}
+	wlr_scene_node_set_enabled(&S.pull_dim->node, pull);
+	wlr_scene_node_set_enabled(&S.pull_edge->node, pull);
+	if (pull) {
+		float black[4] = { 0, 0, 0, S.pull_dim_opa / 255.0f };
+		wlr_scene_rect_set_color(S.pull_dim, black);
+		wlr_scene_node_place_below(&S.pull_dim->node, &S.shell_node->node); // (over the apps)
+		wlr_scene_node_place_above(&S.pull_edge->node, &S.shell_node->node);
+		wlr_scene_node_set_position(&S.pull_edge->node, 0, S.pull_shown - SPRITE_PULL_R);
+	}
+	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
+}
+
+void sprite_shell_pull(int shown, uint8_t dim) {
+	bool bar = keeps_bar(S.fg) && !S.covered;
+	if (!bar) shown = -1;
+	if (shown == S.pull_shown && (shown < 0 || dim == S.pull_dim_opa)) return;
+	S.pull_shown = shown;
+	S.pull_dim_opa = dim;
+	shell_box(bar);
 }
 
 static void apply_foreground(void) {
@@ -551,15 +615,9 @@ static void apply_foreground(void) {
 		if (!S.fg || v != S.fg->view) set_view_active(v, false);
 	}
 	// An app that keeps the bar (bar=yes) has the shell's top strip above it: only that strip is
-	// shown, so nothing is composited under the app.
+	// shown (and the power pull-down, while it's out), so nothing is composited under the app.
 	bool bar = keeps_bar(S.fg) && !S.covered;
-	if (bar) {
-		wlr_scene_buffer_set_source_box(S.shell_node, &(struct wlr_fbox){ 0, 0, SPRITE_W, SPRITE_BAR_H });
-		wlr_scene_buffer_set_dest_size(S.shell_node, SPRITE_W, SPRITE_BAR_H);
-	} else {
-		wlr_scene_buffer_set_source_box(S.shell_node, NULL);
-		wlr_scene_buffer_set_dest_size(S.shell_node, 0, 0);
-	}
+	shell_box(bar);
 	bool shell = (S.fg == NULL && S.hold == NULL) || bar || S.covered;
 	wlr_scene_node_set_enabled(&S.shell_node->node, shell);
 	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
@@ -1016,6 +1074,11 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		finish_release(S.release_x, S.release_y, S.release_time, S.release_button); // a new touch elsewhere
 	}
 	S.button_down = true;
+	if (S.fg && S.pull_shown >= 0) { // the power pull-down's out over the app: all the shell's, a tap outside it puts it away
+		S.gesture = G_SHELL;
+		shell_pointer((int)x, (int)y, true);
+		return;
+	}
 	if (S.fg) {
 		bool middle = fabs(x - SPRITE_W / 2.0) <= SPRITE_EDGE_HALF_W && !pill_off(); // (with the pill away, the app's)
 		if (edge_dist(y) < SPRITE_EDGE_PX && middle) {
@@ -1581,8 +1644,16 @@ static void screen_blend(struct wlr_scene_buffer *sb, int sx, int sy, void *data
 	const uint32_t *src;
 	int stride;
 	struct wlr_fbox box = sb->src_box;
-	if (sb == S.shell_node || sb == S.handle) {
-		struct shell_buffer *b = sb == S.shell_node ? &S.shellbuf : &S.handlebuf;
+	if (sb == S.shell_node && S.pull_dim->node.enabled) { // the app under the power pull-down, dimmed (a rect, not a buffer, just below the shell)
+		float a = S.pull_dim->color[3];
+		for (int i = 0; i < SPRITE_W * SPRITE_H; i++) {
+			uint32_t p = ss->px[i], o = 0;
+			for (int c = 0; c < 24; c += 8) o |= (uint32_t)(((p >> c) & 0xff) * (1 - a) + 0.5f) << c;
+			ss->px[i] = o;
+		}
+	}
+	if (sb == S.shell_node || sb == S.handle || sb == S.pull_edge) {
+		struct shell_buffer *b = sb == S.shell_node ? &S.shellbuf : sb == S.handle ? &S.handlebuf : &S.pull_edgebuf;
 		w = b->base.width;
 		h = b->base.height;
 		src = b->pixels;
@@ -1765,6 +1836,16 @@ int main(int argc, char **argv) {
 	draw_handle(S.handlebuf.pixels, SPRITE_HANDLE_W, SPRITE_HANDLE_H);
 	wlr_buffer_init(&S.handlebuf.base, &shellbuf_impl, SPRITE_HANDLE_W, SPRITE_HANDLE_H);
 	S.handle = wlr_scene_buffer_create(&S.scene->tree, &S.handlebuf.base);
+	S.pull_shown = -1;
+	float clear[4] = { 0, 0, 0, 0 };
+	S.pull_dim = wlr_scene_rect_create(&S.scene->tree, SPRITE_W, SPRITE_H, clear);
+	wlr_scene_node_set_enabled(&S.pull_dim->node, false);
+	S.pull_edgebuf.pixels = calloc(SPRITE_W * SPRITE_PULL_R, 4);
+	S.pull_edgebuf.format = DRM_FORMAT_ARGB8888;
+	draw_pull_edge(S.pull_edgebuf.pixels);
+	wlr_buffer_init(&S.pull_edgebuf.base, &shellbuf_impl, SPRITE_W, SPRITE_PULL_R);
+	S.pull_edge = wlr_scene_buffer_create(&S.scene->tree, &S.pull_edgebuf.base);
+	wlr_scene_node_set_enabled(&S.pull_edge->node, false);
 	S.trace_input = getenv("SPRITE_TRACE_INPUT") && atoi(getenv("SPRITE_TRACE_INPUT"));
 	S.trace_perf = getenv("SPRITE_TRACE_PERF") ? atoi(getenv("SPRITE_TRACE_PERF")) : 0;
 	S.home_bottom = !getenv("SPRITE_HOME_EDGE") || strcmp(getenv("SPRITE_HOME_EDGE"), "top");

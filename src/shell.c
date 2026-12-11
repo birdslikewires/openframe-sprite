@@ -155,6 +155,9 @@ static void pull_build(void);
 static void pull_place(int32_t shown);
 static void pull_dismiss(void);
 static void pull_glide(bool open);
+static int pull_shown;
+static uint8_t pull_dim(int shown);
+static struct sprite_app *bar_app;
 static void tile_drop(bool place);
 static void tile_follow(int x, int y);
 static lv_obj_t *bl_slider, *bl_auto;
@@ -261,7 +264,10 @@ static bool pill_wanted(void) { return visible && page_home && lv_obj_has_flag(p
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
 	// DIRECT mode: LVGL has already drawn into the shared buffer; just pass on the damage.
 	sprite_shell_damage(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), lv_display_flush_is_last(d));
-	if (lv_display_flush_is_last(d)) sprite_shell_pill(pill_wanted()); // (anything that changes it redraws)
+	if (lv_display_flush_is_last(d)) { // (anything that changes these redraws)
+		sprite_shell_pill(pill_wanted());
+		sprite_shell_pull(bar_app && pull_panel ? pull_shown : -1, pull_dim(pull_shown));
+	}
 	lv_display_flush_ready(d);
 }
 
@@ -1483,7 +1489,7 @@ static lv_obj_t *button_row(lv_obj_t *parent) {
 // card is DIALOG_MIN_W wide, or as wide as its buttons need.
 #define DIALOG_MIN_W 460
 #define DIALOG_PAD 24
-#define C_CARD 0x1c242c
+#define C_CARD SPRITE_C_CARD
 #define TAB_DOT_DROP 1   // a tab's dot, below the middle: it sits by lower-case letters
 #define HINT_GAP 6         // between a setting's name and the hint under it
 static lv_obj_t *dialog_backdrop;    // the open dialog's own dimmed backdrop, if it made one
@@ -1885,7 +1891,7 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 		// one page can be flicked too, against the ends: it shows there's paging to be had
 		drag_can_page = free && pager && !lv_obj_has_flag(page_home, LV_OBJ_FLAG_HIDDEN);
 		drag_scroll = free ? scrolling_screen() : NULL;
-		drag_can_pull = free && !bar_app && y < BAR_H;
+		drag_can_pull = free && y < BAR_H;
 		lv_point_t p = { x, y };
 		lv_obj_t *o = drag_scroll ? lv_indev_search_obj(lv_screen_active(), &p) : NULL;
 		drag_slider = o && lv_obj_check_type(o, &lv_slider_class);
@@ -2634,13 +2640,15 @@ static void power_ask(bool reboot) {
 /* ---- the power pull-down: drawn down from anywhere on the status bar (drag_input), not just
    its edge, which a resistive screen reads poorly. A panel of Screen off, Restart and Switch
    off slides down over the screen, dimming the rest, and goes back up at a tap outside it or
-   once one's chosen. Not over an app. ---- */
+   once one's chosen. Over an app that keeps the bar, the compositor shows as much of the shell
+   as the panel covers, and dims the app below it (sprite_shell_pull). ---- */
 
 #define PULL_H 140           // the panel's height on the screen, open
-#define PULL_R 16            // its lower corners' radius (the upper ones are off the top)
+#define PULL_R SPRITE_PULL_R // its lower corners' radius (the upper ones are off the top)
 #define PULL_TILE_W 172
 #define PULL_TILE_H 92
 static int pull_shown;       // how much of it is on the screen, 0 to PULL_H
+static uint8_t pull_dim(int shown) { return (uint8_t)(LV_OPA_60 * shown / PULL_H); } // the scrim's darkness
 static bool sleep_now(void);
 
 static void pull_place(int32_t shown) {
@@ -2649,7 +2657,7 @@ static void pull_place(int32_t shown) {
 	if (shown > PULL_H) shown = PULL_H;
 	pull_shown = shown;
 	lv_obj_set_y(pull_panel, shown - PULL_H - PULL_R);
-	lv_obj_set_style_bg_opa(pull_scrim, (lv_opa_t)(LV_OPA_60 * shown / PULL_H), 0);
+	lv_obj_set_style_bg_opa(pull_scrim, pull_dim(shown), 0);
 }
 
 static void pull_anim_exec(void *o, int32_t shown) { pull_place(shown); }
@@ -2657,6 +2665,7 @@ static void pull_anim_exec(void *o, int32_t shown) { pull_place(shown); }
 static void pull_dismiss(void) { // at once, no glide
 	if (!pull_scrim) return;
 	lv_anim_delete(pull_panel, pull_anim_exec);
+	lv_obj_add_flag(pull_scrim, LV_OBJ_FLAG_HIDDEN); // gone from the next frame, in which an app's bar shows only the bar again
 	lv_obj_delete_async(pull_scrim);
 	pull_scrim = pull_panel = NULL;
 	if (drag == DRAG_PULL) drag = DRAG_NONE; // a finger still on it moves nothing now
@@ -2684,8 +2693,12 @@ static void pull_scrim_clicked(lv_event_t *e) {
 static void pull_chosen(lv_event_t *e) {
 	const char *what = lv_event_get_user_data(e);
 	pull_dismiss();
-	if (!strcmp(what, "sleep")) sleep_now();
-	else power_ask(!strcmp(what, "reboot"));
+	if (!strcmp(what, "sleep")) {
+		sleep_now();
+		return;
+	}
+	bar_leave_app(); // (over an app, the question's asked on the shell's screen the app was opened from, home or the Shop)
+	power_ask(!strcmp(what, "reboot"));
 }
 
 // A tile in the pull-down: a lighter box with a glyph and its name; Power off's is a red

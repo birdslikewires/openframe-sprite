@@ -14,6 +14,8 @@
 #define SPRITE_W 800
 #define SPRITE_H 480
 #define SPRITE_BAR_H 40 // the status bar, which an app can keep above it (manifest: bar=yes)
+#define SPRITE_C_CARD 0x1c242c // a card's colour (a dialog's, the power pull-down's)
+#define SPRITE_PULL_R 16       // the power pull-down's lower corners' radius
 
 // Going home. While an app shows, a pill-shaped handle sits at the middle of the home edge
 // (bottom by default; SPRITE_HOME_EDGE=top|bottom), and a touch that starts under it goes
@@ -225,6 +227,7 @@ void perf_render(double ms);                  // the shell drew a frame, taking 
 // main.c provides this for shell.c's flush callback
 void sprite_shell_damage(int x, int y, int w, int h, bool commit);
 void sprite_shell_pill(bool on); // the shell shows a screen other than home, with nothing over it: the home pill shows, and goes home
+void sprite_shell_pull(int shown, uint8_t dim); // the power pull-down over an app that keeps the bar: how far down its panel reaches (-1: not out), and how dark the screen under it is (0 to 255)
 
 // settings.c: settings/interface.txt on OF-BOOT
 void settings_load(void);
