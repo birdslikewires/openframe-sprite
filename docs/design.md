@@ -40,7 +40,7 @@ right margin matches, 36 px, and screens that scroll keep 20 px below their cont
 Everything in the bar is centred on its midline. Its ends are symmetrical: the time starts as
 far from the left edge as the gear's glyph ends from the right (about 14 px, worked out from the
 glyph). From left to right:
-- **the time** (20 px), then **the date** (14 px, dimmed), 10 px apart. The time is 24-hour by
+- **the time** (20 px), then **the date** (14 px, dimmed), 10 px apart, then while an alarm's set **a bell** (16 px, dimmed; amber while the time isn't known). The time and the bell open Alarms. The time is 24-hour by
   default, or 12-hour, and without seconds by default (`clock=`, `seconds=` in the settings
   file, and two switches in Settings). Its label is as wide as the widest time its format can
   show, so nothing after it moves as the time changes. It redraws only when what it shows

@@ -58,6 +58,10 @@ back.wifi = Wi-Fi
 title.shop = Shop
 # The back button from an app's page to the Shop
 back.shop = Shop
+# Alarms, in the bar
+title.alarms = Alarms
+# The back button from an alarm's page to Alarms
+back.alarms = Alarms
 
 ## Apps
 
@@ -914,3 +918,61 @@ firmware.later.body = You can find the update offer again in Settings, under the
 nowplaying.airplay = AirPlay
 # In place of the times, for a live stream (radio), where they'd mean nothing
 nowplaying.live = Live
+
+
+## Alarms
+# Alarms, from its tile, the clock in the status bar, or the bell beside it while an alarm's set
+# The button that starts a new alarm
+alarms.new = New alarm
+# Instead of the alarms, when there are none
+alarms.none = No alarms yet. Tap New alarm to set one.
+# When all the alarms there's room for are set
+alarms.full = That's as many alarms as we can keep. Delete one to make room.
+# At the top, in amber, while the OpenFrame hasn't set its clock from the network (it has no clock battery)
+alarms.time_unknown = We don't know the time yet, so alarms can't ring. They will as soon as we're online.
+# An alarm's days: none chosen, it rings once (and is then switched off)
+alarms.once = Once
+alarms.today = Today
+alarms.tomorrow = Tomorrow
+alarms.every_day = Every day
+alarms.weekdays = Weekdays
+alarms.weekends = Weekends
+# The days, short, Monday first: on an alarm's page, and listed when it rings on some of them
+alarms.mon = Mon
+alarms.tue = Tue
+alarms.wed = Wed
+alarms.thu = Thu
+alarms.fri = Fri
+alarms.sat = Sat
+alarms.sun = Sun
+# Under an alarm's days, and as Snooze is tapped (%s is the time: 07:35)
+alarms.snoozed_till = Snoozed till %s
+# The heading over what every alarm shares
+alarms.every_alarm = Every alarm
+# How long an alarm rings if nobody stops it
+alarms.rings_for = Rings for
+# How long Snooze puts it off for
+alarms.snooze_for = Snooze for
+alarms.one_minute = 1 minute
+alarms.minutes = %d minutes
+# How loud alarms are, and the button that rings one now to hear it
+alarms.volume = Volume
+alarms.try = Try it
+# Under the volume, when a USB DAC is set to Direct to DAC (we don't set its volume then)
+alarms.direct_note = With Direct to DAC on, your amplifier decides how loud alarms are.
+# An alarm's page: the heading over its days, and what they mean when none are chosen (%s is the time)
+alarms.repeats = Repeats
+alarms.once_at = Once, at the next %s
+# The button that deletes an alarm, and the question it asks first
+alarms.delete = Delete
+alarms.delete_ask = Delete this alarm?
+# As an alarm's saved: when it rings (%s is the time, then for the last, the day)
+alarms.rings_today = Rings at %s today
+alarms.rings_tomorrow = Rings at %s tomorrow
+alarms.rings_on = Rings at %s on %s
+# The screen while an alarm rings: its name, when it hasn't one of its own, and its two buttons
+alarms.alarm = Alarm
+alarms.snooze = Snooze
+alarms.stop = Stop
+# In place of its name, when no sound card would play it
+alarms.no_sound = We couldn't play the alarm's sound.

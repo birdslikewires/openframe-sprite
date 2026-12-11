@@ -86,6 +86,13 @@ case "$1" in
 			if [ -n "${FIRST:-}" ]; then
 				systemctl start sprite.service 2>/dev/null || true
 			elif systemctl is-active --quiet sprite.service; then
+				# Not while an alarm rings (Alarms says till when, in alarm-next): once it's
+				# stopped, or has rung its time out (half an hour at most)
+				for _ in $(seq 360); do
+					ring_end=$(sed -n 's/^ringing=\([0-9]*\)$/\1/p' /var/lib/sprite/alarm-next 2>/dev/null || true)
+					[ "${ring_end:-0}" -gt "$(date +%s)" ] || break
+					sleep 5
+				done
 				# Sprite first says it's been updated and is about to restart (it looks for this
 				# every second), so it doesn't just vanish in front of someone.
 				dpkg-query -W -f='${Version}\n' openframe-sprite > /run/sprite-updating 2>/dev/null || true

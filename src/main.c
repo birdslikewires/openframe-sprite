@@ -139,7 +139,9 @@ static struct {
 	// a video playing, say) are wlroots' list, counted only for the app on screen
 	uint64_t last_input_ms;
 	bool asleep;
-	bool covered; // the shell full screen over everything, an app's too (the screensaver)
+	bool covered; // the shell full screen over everything, an app's too (the screensaver): as cover_asked or alarm
+	bool cover_asked; // ... as the shell asks (sprite_set_covered)
+	bool alarm;   // ... an alarm ringing, its screen over everything: touches go to its buttons, not ending it as the screensaver's do (sprite_set_alarm)
 	bool shell_pill; // the shell's on a screen other than home: the home pill shows over it too (sprite_shell_pill)
 	struct sprite_app *saver; // a screensaver app: over everything once its window maps
 	// The fade to black before a screensaver app, over everything (see sprite_saver_fade)
@@ -378,10 +380,20 @@ void sprite_saver_end(void) {
 	S.saver_kept = false;
 	apply_foreground();
 }
-void sprite_set_covered(bool covered) {
+static void cover_update(void) {
+	bool covered = S.cover_asked || S.alarm;
 	if (S.covered == covered) return;
 	S.covered = covered;
 	apply_foreground();
+}
+void sprite_set_covered(bool covered) {
+	S.cover_asked = covered;
+	cover_update();
+}
+void sprite_set_alarm(bool on) {
+	S.alarm = on;
+	if (on) S.asleep = false; // (the shell's lit it)
+	cover_update();
 }
 
 // A touch (or key) while asleep, or while the screen's off in the dark: it wakes or lights
@@ -609,11 +621,11 @@ static void apply_foreground(void) {
 	struct sprite_view *v;
 	// Covered (the screensaver), only a screensaver app's windows show, and those over the shell:
 	// the apps' tree is moved above it while one's up
-	bool saver = S.covered && S.saver && S.saver->view;
+	bool saver = S.covered && !S.alarm && S.saver && S.saver->view;
 	if (saver) wlr_scene_node_place_above(&S.apps_tree->node, &S.shell_node->node);
 	else wlr_scene_node_place_below(&S.apps_tree->node, &S.shell_node->node);
 	wl_list_for_each(v, &S.views, link) {
-		bool on = S.covered ? S.saver && v->app == S.saver : S.fg && v->app == S.fg;
+		bool on = S.covered ? saver && v->app == S.saver : S.fg && v->app == S.fg;
 		if (v->tree) wlr_scene_node_set_enabled(&v->tree->node, v->mapped && on);
 		if (!S.fg || v != S.fg->view) set_view_active(v, false);
 	}
@@ -1102,6 +1114,12 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		shell_screensaver_tap();
 		return;
 	}
+	if (S.alarm && !S.release_pending) { // an alarm ringing: its screen's buttons
+		S.button_down = true;
+		S.gesture = G_SHELL;
+		shell_pointer((int)x, (int)y, true);
+		return;
+	}
 	if (S.covered && !S.release_pending) {
 		S.button_down = true;
 		S.gesture = G_DONE;
@@ -1215,6 +1233,7 @@ static void cursor_axis(struct wl_listener *l, void *data) {
 	input_seen();
 	// a wheel wakes the screen or ends the screensaver, as a press does, and goes no further
 	if (wake_on_input()) return;
+	if (S.alarm) return; // (a wheel does nothing to a ringing alarm)
 	if (S.covered) { shell_screensaver_tap(); return; }
 	if (S.fg) wlr_seat_pointer_notify_axis(S.seat, e->time_msec, e->orientation, e->delta,
 					       e->delta_discrete, e->source, e->relative_direction);
@@ -1276,6 +1295,7 @@ static void kb_key(struct wl_listener *l, void *data) {
 	}
 	// a key wakes the screen too, and goes no further (its release does, harmlessly)
 	if (e->state == WL_KEYBOARD_KEY_STATE_PRESSED && wake_on_input()) return;
+	if (S.alarm) return; // (nor a key: its buttons stop it)
 	if (e->state == WL_KEYBOARD_KEY_STATE_PRESSED && S.covered) { shell_screensaver_tap(); return; }
 	if (e->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		for (int i = 0; i < n; i++)

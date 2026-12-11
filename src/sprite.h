@@ -189,6 +189,48 @@ bool shell_dark(void);                        // the screen's off in the dark (a
 void shell_screensaver_tap(void);             // a touch while the screensaver's up: it goes
 bool shell_clock_24(void);                    // the clock's a 24-hour one (Settings, Display)
 bool shell_time_known(void);                  // the time's been synced this boot (till then, zeros)
+// alarms.c: the alarms, kept in the state directory's alarms.txt, and when each rings
+#define ALARMS_MAX 20
+struct alarm {
+	bool on;
+	int hour, min;           // local time
+	uint8_t days;            // the days it rings on, bit 0 Monday to bit 6 Sunday; none: once, at the time's next turn
+	char sound[64];          // "chime"
+	char label[64];          // its name, or ""
+	long long since;         // set (or switched on, or changed) at: it rings only at a time after this
+	int done_day;            // the last day (20261211) it rang, or was missed, on
+	long long snooze;        // snoozed till (0: not)
+	long long ring_until;    // ringing till (0: not)
+};
+void alarms_init(void);                       // read alarms.txt (once)
+int alarms_count(void);
+struct alarm *alarms_get(int i);
+struct alarm *alarms_add(void);               // a new one (switched on, at 00:00, once): set it, then alarms_changed
+void alarms_changed(struct alarm *a);         // set, switched on or off, or changed: it counts from now; saved
+void alarms_remove(struct alarm *a);
+void alarms_save(void);
+long long alarms_when(const struct alarm *a); // when it rings next (0: it won't)
+long long alarms_next(int *which);            // when the next alarm rings (0: none), and which
+int alarms_ring_min(void);                    // how long one rings unanswered, in minutes
+int alarms_snooze_min(void);
+int alarms_volume(void);                      // 0-100, the sound card's volume while one rings
+void alarms_set_ring_min(int m);
+void alarms_set_snooze_min(int m);
+void alarms_set_volume(int v);
+void alarms_tick(void);                       // once a second: one due rings (shell_alarm_ring)
+int alarms_ringing(void);                     // the one ringing, or -1
+void alarms_stop(void);                       // Stop: it goes quiet (shell_alarm_quiet)
+void alarms_snooze(void);                     // Snooze: quiet, and rings again in alarms_snooze_min
+void alarms_try(void);                        // the Try it button: an alarm's sound and screen, now, for a minute at most
+bool alarms_trying(void);
+void shell_alarm_ring(const struct alarm *a); // shell.c: the alarm's screen, its sound, the screen lit
+void shell_alarm_quiet(void);                 // and gone
+// audio.c: the alarm's sound, made here, over and over till it's stopped, rising from quiet
+// to full over its first half minute; into ALSA's default, or the card named if that won't
+// open (a DAC taken by something else, direct)
+void audio_alarm_start(const char *fallback_card);
+void audio_alarm_stop(void);
+int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 it couldn't play anywhere
 // screensaver.c: Sprite's own screensaver, the split-flap clock
 void screensaver_build(void);
 void screensaver_start(void);
@@ -203,6 +245,7 @@ void nowplaying_asleep(bool asleep);          // the screen's off: nothing to dr
 void nowplaying_open(void);                   // from the bar's note: over everything, till a touch
 void nowplaying_close(void);                  // a touch: it goes (and the screensaver with it)
 void nowplaying_app_gone(const char *id);     // apps.c: an app's ended, its session (if it had one) with it
+void nowplaying_alarm(bool on);               // an alarm rings (an app playing stops for it), or it's over (and it carries on)
 void shell_nowplaying_show(void);             // shell.c: Now Playing opened, as the bar's note opens it (what's open over the bar put away first)
 bool nowplaying_format(char *o, size_t n, int mixed, void (*rate)(int, char *, size_t)); // what AirPlay's sending, and the rate it's played at (mixed: the mixer's; 0: direct) (Settings, Audio)
 void shell_nowplaying_changed(void);          // shell.c: the bar's note shows while something's playing
@@ -215,6 +258,7 @@ void sprite_set_asleep(bool asleep);
 void sprite_set_keyboard(const char *layout); // main.c: every keyboard's layout, an xkb one ("gb", "us"...; NULL or "" for UK), now and as keyboards come
 void sprite_set_colour(int warmth, int greys); // main.c: the screen's white this many mireds warmer than the panel's own (-50 to 150: a panel's base and the slider's 50 either side), and its greys warmer or cooler against it (-100 to 100), at the next frame
 void sprite_set_covered(bool covered); // the shell over everything, an app's too (the screensaver)
+void sprite_set_alarm(bool on);              // ... for a ringing alarm, whose screen's buttons take the touches
 void sprite_saver_start(struct sprite_app *app); // a screensaver app over everything, once it shows
 void sprite_saver_end(void);                  // and closed (a touch, or the screen going off)
 void sprite_saver_resume(struct sprite_app *app); // started again as the screen wakes, black over everything till it shows
@@ -280,6 +324,9 @@ int wifi_signal(const char *ifname);          // dBm of the network joined (nl80
 int sysinfo_backlight(void);                  // 0-100, -1 if unknown
 int audio_volume(const char *card, const char *ctl);               // 0-100 (as it sounds), -1 if unknown
 bool audio_set_volume(const char *card, const char *ctl, int pct); // audio.c: ALSA's mixer, in-process
+struct audio_level { long raw[2]; int sw[2]; };  // a control's level, exactly, to put back
+bool audio_volume_save(const char *card, const char *ctl, struct audio_level *l);
+void audio_volume_restore(const char *card, const char *ctl, const struct audio_level *l);
 bool audio_test_sound(void);   // left, then right, then both (false if it's already playing)
 int audio_test_state(void);    // 0 idle, 1 left, 2 right, 3 both, -1 it couldn't play
 void audio_test_seen(void);    // a "couldn't" has been said

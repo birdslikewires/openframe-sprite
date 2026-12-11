@@ -1179,6 +1179,25 @@ void nowplaying_asleep(bool asleep) {
 	}
 }
 
+// An alarm's ringing (on), or has stopped: an app that's playing is told to stop for it, as
+// for AirPlay, and to carry on after, if it hasn't been started again meanwhile (by a finger)
+// or gone. AirPlay itself can't be told: in the mixer, the alarm rings over it.
+static bool alarm_held;
+void nowplaying_alarm(bool on) {
+	if (on) {
+		if (alarm_held || !np_src.set || np_src.held || !np.app[0] || !np.playing || strcmp(np.app, np_src.id)) return;
+		if (np_log) fprintf(stderr, "sprite: now playing: an alarm: %s told to stop for it\n", np_src.id);
+		tell_app("paus");
+		alarm_held = true;
+		return;
+	}
+	if (!alarm_held) return;
+	alarm_held = false;
+	if (!np_src.set || np_src.held) return;
+	if (np_log) fprintf(stderr, "sprite: now playing: the alarm's over: %s told to carry on\n", np_src.id);
+	tell_app("play");
+}
+
 // An app's gone (closed, or crashed): its session with it, said or not, and nothing's held for it
 void nowplaying_app_gone(const char *id) {
 	if (np_src.set && !strcmp(np_src.id, id)) { np_src.set = np_src.held = false; np_src.gone = true; }

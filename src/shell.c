@@ -102,8 +102,17 @@ static bool ptr_pressed;
 static lv_obj_t *bar_clock, *bar_date, *bar_title, *net_eth, *net_wifi, *net_warn, *net_box, *net_tab_dot, *upd_box, *upd_tab_dot;
 static lv_obj_t *bar_left, *aud_box, *bar_vol, *bar_vol_slider; // the bar's speaker, and its volume slider
 static lv_obj_t *np_box; // the bar's music note, while something's playing (Now Playing)
+static lv_obj_t *bar_bell; // the bar's bell, while an alarm's set
 static lv_obj_t *page_home, *pager, *strip, *page_settings, *page_wifi, *page_entry, *page_netinfo, *page_news, *toast;
 static lv_obj_t *page_shop, *page_shopapp; // the Shop, and an app's page in it (see shop_open)
+static lv_obj_t *page_alarms, *page_alarm; // Alarms, and an alarm's own page (see alarms_page_open)
+static bool ring_up;                // an alarm's ringing, its screen up (see shell_alarm_ring)
+static bool alarms_live;            // the shell's built, and the compositor with it: alarms may ring
+static void al_ring_audio(void);
+static void al_bell_update(void);
+static void al_bell_place(void);
+static void alarms_page_open(void);
+extern const lv_font_t sprite_clock_180, sprite_clock_56;
 enum { NETINFO_ETH, NETINFO_WIFI };
 static int netinfo_kind; // the interface page_netinfo is about: the row tapped
 static lv_obj_t *dots, *gear;         // page dots and the Settings gear, in the status bar
@@ -660,7 +669,12 @@ static void update_clock(lv_timer_t *t) {
 	lv_obj_set_style_text_color(bar_clock, lv_color_hex(known ? C_TEXT : C_DIM), 0);
 	if (known) strftime(s, sizeof s, "%a %e %b", &tm);
 	else s[0] = 0;
-	if (strcmp(s, lv_label_get_text(bar_date))) lv_label_set_text(bar_date, s);
+	if (strcmp(s, lv_label_get_text(bar_date))) {
+		lv_label_set_text(bar_date, s);
+		al_bell_place();
+	}
+	if (alarms_live) alarms_tick(); // (from the first tick of the event loop: not while the shell's still being built)
+	al_bell_update();
 	// next: just after the next second begins
 	if (clock_timer) lv_timer_set_period(clock_timer, 1000 - ts.tv_nsec / 1000000 + 5);
 }
@@ -1027,7 +1041,7 @@ static void build_bar(lv_obj_t *scr) {
 	// Everything in the bar is centred on its midline. Left: the time and date, as far in from
 	// the left edge as the gear's glyph is from the right.
 	int inset = (GEAR_W - text_w(LV_SYMBOL_SETTINGS, &lv_font_montserrat_20)) / 2 + BAR_EDGE;
-	// The clock is a touch target the bar's height (Settings at Display), as wide as the time
+	// The clock is a touch target the bar's height (Alarms), as wide as the time
 	// is and CLOCK_PAD more each side for its pressed light; the group is that much further
 	// left, so the time sits where it would without it. The date, placed by clock_layout, does
 	// nothing.
@@ -1057,6 +1071,22 @@ static void build_bar(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(bar_date, &lv_font_montserrat_14, 0);
 	lv_obj_set_style_text_color(bar_date, lv_color_hex(C_DIM), 0);
 	lv_label_set_text(bar_date, "");
+	// the bell, while an alarm's set: beside the date (al_bell_place), the bar's height to touch
+	bar_bell = lv_obj_create(bar);
+	lv_obj_remove_style_all(bar_bell);
+	lv_obj_set_size(bar_bell, 32, BAR_H);
+	lv_obj_add_flag(bar_bell, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(bar_bell, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_set_style_bg_color(bar_bell, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(bar_bell, LV_OPA_20, LV_STATE_PRESSED);
+	rounded(bar_bell);
+	lv_obj_add_event_cb(bar_bell, clock_clicked, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *bl = lv_label_create(bar_bell);
+	lv_label_set_text(bl, LV_SYMBOL_BELL);
+	lv_obj_set_style_text_font(bl, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(bl, lv_color_hex(C_DIM), 0);
+	lv_obj_center(bl);
+	lv_obj_add_flag(bar_bell, LV_OBJ_FLAG_HIDDEN);
 	const char *v = settings_get("clock");
 	clock_24 = !v || strcmp(v, "12h");
 	v = settings_get("seconds");
@@ -1283,17 +1313,19 @@ static const char *tt_where(int y) {
 	if (y < BAR_H) return "the bar";
 	return showing(page_home) ? "home" : showing(page_settings) ? "Settings" : showing(page_wifi) ? "Wi-Fi" :
 	       showing(page_entry) ? "text entry" : showing(page_netinfo) ? "network details" :
-	       showing(page_news) ? "News" : showing(page_shop) ? "the Shop" : showing(page_shopapp) ? "a Shop app" : "elsewhere";
+	       showing(page_news) ? "News" : showing(page_shop) ? "the Shop" : showing(page_shopapp) ? "a Shop app" :
+	       showing(page_alarms) ? "Alarms" : showing(page_alarm) ? "an alarm" : "elsewhere";
 }
 
 static void show_page(lv_obj_t *page) {
 	if (page != page_entry && showing(page_entry)) entry_clear(); // never leave a password lying about
-	lv_obj_t *pages[] = { page_home, page_settings, page_wifi, page_entry, page_netinfo, page_news, page_shop, page_shopapp };
+	lv_obj_t *pages[] = { page_home, page_settings, page_wifi, page_entry, page_netinfo, page_news, page_shop, page_shopapp, page_alarms, page_alarm };
 	for (size_t i = 0; i < sizeof pages / sizeof pages[0]; i++)
 		if (pages[i]) lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(page, LV_OBJ_FLAG_HIDDEN);
 	snprintf(page_title, sizeof page_title, "%s", page == page_settings ? STR_TITLE_SETTINGS : page == page_netinfo ? (netinfo_kind == NETINFO_WIFI ? STR_TITLE_WIFI : STR_TITLE_ETHERNET) :
 			  page == page_news ? STR_TITLE_WHATS_NEW : page == page_shop || page == page_shopapp ? STR_TITLE_SHOP :
+			  page == page_alarms || page == page_alarm ? STR_TITLE_ALARMS :
 			  page == page_wifi || page == page_entry ? STR_TITLE_WIFI : "");
 	lv_label_set_text(bar_title, page_title);
 	update_dots();
@@ -1370,6 +1402,10 @@ static void open_app(struct sprite_app *a) {
 		shop_open();
 		return;
 	}
+	if (a->builtin && !strcmp(a->exec, "alarms")) {
+		alarms_page_open();
+		return;
+	}
 	if (a->builtin) {
 		show_page(page_settings);
 		refresh_settings(NULL);
@@ -1417,8 +1453,11 @@ static void bar_icon_tab(int t) {
 	refresh_settings(NULL);
 }
 
-// The clock: Settings at Display (where its format is set).
-static void clock_clicked(lv_event_t *e) { bar_icon_tab(TAB_DISPLAY); }
+// The clock, and the bell beside it: Alarms (or, with Alarms showing, home again, as the gear's second tap is)
+static void clock_clicked(lv_event_t *e) {
+	if (!bar_app && (showing(page_alarms) || showing(page_alarm))) show_page(page_home);
+	else alarms_page_open();
+}
 
 // The network icons (and the warning): Settings at Network.
 static void net_clicked(lv_event_t *e) { bar_icon_tab(TAB_NETWORK); }
@@ -1864,6 +1903,8 @@ static lv_obj_t *scrolling_screen(void) {
 	if (showing(page_news)) return page_news;
 	if (showing(page_shop)) return shop_panel_showing();
 	if (showing(page_shopapp)) return page_shopapp;
+	if (showing(page_alarms)) return page_alarms;
+	if (showing(page_alarm)) return page_alarm;
 	return NULL;
 }
 
@@ -1886,7 +1927,7 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 		else tile_drop(true);
 		return;
 	}
-	bool free = !sheet && !cal && top_layer_free();
+	bool free = !sheet && !cal && !ring_up && top_layer_free();
 	if (pressed && !was_pressed) { // a touch begins
 		// one page can be flicked too, against the ends: it shows there's paging to be had
 		drag_can_page = free && pager && !lv_obj_has_flag(page_home, LV_OBJ_FLAG_HIDDEN);
@@ -2075,7 +2116,7 @@ static void layout_write(void) {
 }
 
 // Settings is the gear, not a tile; the Shop is a tile, moved like any other
-static bool on_grid(const struct sprite_app *a) { return !a->hidden && !a->gone && !a->saver && !a->service && (!a->builtin || !strcmp(a->exec, "shop")); }
+static bool on_grid(const struct sprite_app *a) { return !a->hidden && !a->gone && !a->saver && !a->service && (!a->builtin || !strcmp(a->exec, "shop") || !strcmp(a->exec, "alarms")); }
 
 // Fills slots[] from the layout, then the rest in name order; returns the number of pages used.
 static int layout_assign(void) {
@@ -4193,6 +4234,7 @@ static void aud_status_done(char *reply, void *data) {
 			}
 	aud_show();
 	bar_aud_update();
+	al_ring_audio(); // (an alarm that rang as Sprite started, before this was known: its volume now)
 }
 
 static void aud_refresh(void) { helper_request("audio-status\n", aud_status_done, NULL); }
@@ -5257,6 +5299,7 @@ static void idle_tick(lv_timer_t *t) {
 	// Asleep: asked again each minute (of-backlight takes a repeat as nothing), so a service
 	// that's been restarted awake, or missed it, has the screen off again
 	static uint32_t asked;
+	if (ring_up) return; // (an alarm ringing keeps the screen lit itself: see ring_tick)
 	if (sleeping) {
 		if (lv_tick_elaps(asked) >= 60000) {
 			asked = lv_tick_get();
@@ -7049,6 +7092,715 @@ static void build_shop(lv_obj_t *scr) {
 	lv_obj_remove_flag(shop_app_body, LV_OBJ_FLAG_SCROLLABLE);
 }
 
+/* ---- Alarms: a built-in (apps/alarms.app, builtin=alarms), from its tile, the bar's clock, or
+   the bell beside it while an alarm's set. alarms.c keeps them and says when one rings; here are
+   its page (the alarms, a card each with its switch, and what every alarm shares: how long one
+   rings, the snooze, the volume), the page for setting one, and the screen that shows over
+   everything while one rings. ---- */
+
+#define AL_CARD_H 88
+#define AL_DAY_W 46       // a day's button on the alarm's page
+#define AL_DIGIT_W 120    // the time's hours and minutes, each a column with a button above and below
+#define AL_RING_BTN_W 340
+#define AL_RING_BTN_H 96
+
+static const int al_minutes[] = { 1, 2, 3, 5, 10, 15, 20, 30 }; // the choices for ringing and snoozing
+static lv_obj_t *al_list, *al_note, *al_ring_val, *al_snooze_val, *al_vol, *al_vol_note;
+static struct alarm *al_editing;  // the alarm the alarm's page is setting (NULL: a new one)
+static struct alarm al_edit;      // ... as it's being set
+static lv_obj_t *al_hour, *al_min, *al_ampm, *al_days[7], *al_days_text, *al_delete;
+static lv_obj_t *ring_scr, *ring_digits[4], *ring_colon, *ring_ampm, *ring_label, *ring_snooze;
+static lv_timer_t *ring_timer;
+static struct audio_level ring_saved; // the volume before the alarm set its own, put back after
+static bool ring_vol_saved;
+static uint32_t ring_glance_at;
+
+static const char *const al_day_names[7] = { STR_ALARMS_MON, STR_ALARMS_TUE, STR_ALARMS_WED, STR_ALARMS_THU, STR_ALARMS_FRI, STR_ALARMS_SAT, STR_ALARMS_SUN };
+
+// A time as the clock shows them: 07:30, or 7:30 am
+static void al_time_text(char *o, size_t n, int h, int m) {
+	if (clock_24) snprintf(o, n, "%02d:%02d", h, m);
+	else snprintf(o, n, "%d:%02d %s", h % 12 ? h % 12 : 12, m, h < 12 ? "am" : "pm");
+}
+
+// Its days, as words: Weekdays, Every day, Mon, Wed, Fri; or once, Today or Tomorrow (by when it'll ring)
+static void al_days_words(char *o, size_t n, const struct alarm *a) {
+	if (!a->days) {
+		long long t = alarms_when(a);
+		time_t now = time(NULL), at = (time_t)t;
+		struct tm tn, ta;
+		localtime_r(&now, &tn);
+		localtime_r(&at, &ta);
+		snprintf(o, n, "%s", !a->on || !t ? STR_ALARMS_ONCE : ta.tm_yday == tn.tm_yday && ta.tm_year == tn.tm_year ? STR_ALARMS_TODAY : STR_ALARMS_TOMORROW);
+		return;
+	}
+	if (a->days == 0x7f) { snprintf(o, n, "%s", STR_ALARMS_EVERY_DAY); return; }
+	if (a->days == 0x1f) { snprintf(o, n, "%s", STR_ALARMS_WEEKDAYS); return; }
+	if (a->days == 0x60) { snprintf(o, n, "%s", STR_ALARMS_WEEKENDS); return; }
+	size_t k = 0;
+	o[0] = 0;
+	for (int i = 0; i < 7; i++)
+		if (a->days & (1 << i)) k += snprintf(o + k, k < n ? n - k : 0, "%s%s", k ? ", " : "", al_day_names[i]);
+}
+
+static void al_minutes_text(char *o, size_t n, int m) {
+	if (m == 1) snprintf(o, n, "%s", STR_ALARMS_ONE_MINUTE);
+	else snprintf(o, n, STR_ALARMS_MINUTES, m);
+}
+
+/* the bar's bell: while an alarm's set (or snoozed), beside the date; amber while the time isn't known, as nothing rings then */
+
+static void al_bell_place(void) {
+	if (!bar_bell) return;
+	lv_obj_update_layout(bar_date);
+	lv_obj_align_to(bar_bell, bar_date, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+}
+static void al_bell_update(void) {
+	if (!bar_bell) return;
+	bool set = alarms_next(NULL) != 0 || alarms_ringing() >= 0;
+	if (set == lv_obj_has_flag(bar_bell, LV_OBJ_FLAG_HIDDEN)) {
+		if (set) lv_obj_remove_flag(bar_bell, LV_OBJ_FLAG_HIDDEN);
+		else lv_obj_add_flag(bar_bell, LV_OBJ_FLAG_HIDDEN);
+	}
+	lv_obj_set_style_text_color(lv_obj_get_child(bar_bell, 0), lv_color_hex(shell_time_known() ? C_DIM : C_WARN), 0);
+}
+
+/* the Alarms page */
+
+static void al_open_edit(struct alarm *a);
+static void al_list_show(void);
+
+static void al_card_clicked(lv_event_t *e) { al_open_edit(lv_event_get_user_data(e)); }
+
+static void al_switched(lv_event_t *e) {
+	struct alarm *a = lv_event_get_user_data(e);
+	a->on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	alarms_changed(a); // (switched off, its snooze goes too)
+	lv_async_call((lv_async_cb_t)al_list_show, NULL); // (not from inside the switch's own event: the list, the switch with it, is made again)
+	al_bell_update();
+}
+
+static void al_card(struct alarm *a) {
+	lv_obj_t *c = lv_obj_create(al_list);
+	lv_obj_remove_style_all(c);
+	lv_obj_set_size(c, LV_PCT(100), AL_CARD_H);
+	lv_obj_set_style_bg_color(c, lv_color_hex(C_CARD), 0);
+	lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(c, lv_color_hex(0x2a3440), LV_STATE_PRESSED);
+	lv_obj_set_style_pad_hor(c, 24, 0);
+	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_event_cb(c, al_card_clicked, LV_EVENT_CLICKED, a);
+	rounded(c);
+	uint32_t col = a->on ? C_TEXT : C_DIM;
+	char t[48];
+	if (clock_24) snprintf(t, sizeof t, "%02d:%02d", a->hour, a->min);
+	else snprintf(t, sizeof t, "%d:%02d", a->hour % 12 ? a->hour % 12 : 12, a->min);
+	lv_obj_t *tl = lv_label_create(c);
+	lv_label_set_text(tl, t);
+	lv_obj_set_style_text_font(tl, &sprite_clock_56, 0);
+	lv_obj_set_style_text_color(tl, lv_color_hex(col), 0);
+	lv_obj_align(tl, LV_ALIGN_LEFT_MID, 0, 0);
+	if (!clock_24) {
+		lv_obj_t *ap = lv_label_create(c);
+		lv_label_set_text(ap, a->hour < 12 ? "am" : "pm");
+		lv_obj_set_style_text_color(ap, lv_color_hex(col), 0);
+		lv_obj_align_to(ap, tl, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -10);
+	}
+	// what days, and if it's snoozed, till when
+	lv_obj_t *dl = lv_label_create(c);
+	al_days_words(t, sizeof t, a);
+	lv_label_set_text(dl, t);
+	lv_obj_set_style_text_color(dl, lv_color_hex(col), 0);
+	lv_obj_set_width(dl, 300);
+	lv_label_set_long_mode(dl, LV_LABEL_LONG_DOT);
+	lv_obj_align(dl, LV_ALIGN_LEFT_MID, 240, a->snooze ? -12 : 0);
+	if (a->snooze) {
+		time_t s = (time_t)a->snooze;
+		struct tm tm;
+		localtime_r(&s, &tm);
+		char hm[24], line[64];
+		al_time_text(hm, sizeof hm, tm.tm_hour, tm.tm_min);
+		snprintf(line, sizeof line, STR_ALARMS_SNOOZED_TILL, hm);
+		lv_obj_t *sl = lv_label_create(c);
+		lv_label_set_text(sl, line);
+		lv_obj_set_style_text_font(sl, &lv_font_montserrat_16, 0);
+		lv_obj_set_style_text_color(sl, lv_color_hex(C_ACCENT), 0);
+		lv_obj_align(sl, LV_ALIGN_LEFT_MID, 240, 14);
+	}
+	lv_obj_t *sw = lv_switch_create(c);
+	lv_obj_set_size(sw, 72, 38);
+	lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
+	lv_obj_set_ext_click_area(sw, 20);
+	if (a->on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+	lv_obj_add_event_cb(sw, al_switched, LV_EVENT_VALUE_CHANGED, a);
+}
+
+static void al_list_show(void) {
+	if (!al_list) return;
+	lv_obj_clean(al_list);
+	if (!shell_time_known()) lv_obj_remove_flag(al_note, LV_OBJ_FLAG_HIDDEN);
+	else lv_obj_add_flag(al_note, LV_OBJ_FLAG_HIDDEN);
+	if (!alarms_count()) {
+		lv_obj_t *l = lv_label_create(al_list);
+		lv_label_set_text(l, STR_ALARMS_NONE);
+		lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
+		lv_obj_set_style_pad_ver(l, 12, 0);
+	}
+	for (int i = 0; i < alarms_count(); i++) al_card(alarms_get(i));
+	char t[32];
+	al_minutes_text(t, sizeof t, alarms_ring_min());
+	set_text(al_ring_val, t);
+	al_minutes_text(t, sizeof t, alarms_snooze_min());
+	set_text(al_snooze_val, t);
+	if (!lv_obj_has_state(al_vol, LV_STATE_PRESSED)) lv_slider_set_value(al_vol, alarms_volume(), LV_ANIM_OFF);
+	// the volume's the sound card's: with none the OpenFrame sets (Direct to DAC), the amplifier's
+	bool vol_here = aud_can_slide() || !aud_known;
+	if (vol_here) {
+		lv_obj_remove_state(al_vol, LV_STATE_DISABLED);
+		lv_obj_add_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
+	} else {
+		lv_obj_add_state(al_vol, LV_STATE_DISABLED);
+		lv_obj_remove_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
+	}
+}
+
+static void alarms_page_open(void) {
+	alarms_init();
+	bar_vol_hide();
+	pull_dismiss();
+	bar_leave_app();
+	al_list_show();
+	show_page(page_alarms);
+	lv_obj_scroll_to_y(page_alarms, 0, LV_ANIM_OFF);
+}
+
+static void al_back_home(lv_event_t *e) { show_page(page_home); }
+static void al_new_clicked(lv_event_t *e) {
+	if (alarms_count() >= ALARMS_MAX) {
+		lv_obj_t *card = dialog_open(NULL, STR_ALARMS_FULL, NULL, true);
+		dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+		return;
+	}
+	al_open_edit(NULL);
+}
+
+// A step through al_minutes: user data is which (0 ringing, 1 snoozing) * 2, +1 for longer
+static void al_minutes_step(lv_event_t *e) {
+	intptr_t u = (intptr_t)lv_event_get_user_data(e);
+	int cur = u / 2 ? alarms_snooze_min() : alarms_ring_min(), n = sizeof al_minutes / sizeof al_minutes[0], i = 0;
+	while (i < n - 1 && al_minutes[i] < cur) i++; // the first that isn't shorter (one set by hand may be between two)
+	if (!(u % 2)) i--;
+	else if (al_minutes[i] == cur) i++;
+	if (i < 0) i = 0;
+	if (i > n - 1) i = n - 1;
+	if (u / 2) alarms_set_snooze_min(al_minutes[i]);
+	else alarms_set_ring_min(al_minutes[i]);
+	al_list_show();
+}
+
+// A row: its name at the left, and at the right [-] value [+]
+static lv_obj_t *al_stepper_row(lv_obj_t *parent, const char *name, int which, lv_obj_t **val) {
+	lv_obj_t *row = lv_obj_create(parent);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_PCT(100), ROW_H);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, 8, 0);
+	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *l = lv_label_create(row);
+	lv_label_set_text(l, name);
+	lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+	lv_obj_set_flex_grow(l, 1);
+	lv_obj_set_width(button(row, LV_SYMBOL_MINUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2)), BUTTON_H + 8);
+	*val = lv_label_create(row);
+	lv_obj_set_width(*val, 140);
+	lv_obj_set_style_text_align(*val, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_color(*val, lv_color_hex(C_TEXT), 0);
+	lv_label_set_text(*val, "");
+	lv_obj_set_width(button(row, LV_SYMBOL_PLUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2 + 1)), BUTTON_H + 8);
+	return row;
+}
+
+static void al_vol_released(lv_event_t *e) { alarms_set_volume(lv_slider_get_value(al_vol)); }
+static void al_try_clicked(lv_event_t *e) {
+	alarms_set_volume(lv_slider_get_value(al_vol));
+	alarms_try();
+}
+
+// A row of the back button at the left and a button (or two) at the right: the screen's top
+static lv_obj_t *al_top_row(lv_obj_t *page) {
+	lv_obj_t *r = button_row(page);
+	lv_obj_set_width(r, SPRITE_W - 2 * BACK_X);
+	lv_obj_set_style_translate_x(r, BACK_X - CONTENT_X, 0); // the back button's place (BACK_X)
+	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(r, BUTTON_GAP, 0);
+	return r;
+}
+static lv_obj_t *al_spacer(lv_obj_t *row) {
+	lv_obj_t *s = lv_obj_create(row);
+	lv_obj_remove_style_all(s);
+	lv_obj_set_height(s, 1);
+	lv_obj_set_flex_grow(s, 1);
+	return s;
+}
+
+static void build_alarms(lv_obj_t *scr) {
+	page_alarms = list_page(scr);
+	lv_obj_t *top = al_top_row(page_alarms);
+	back_button(top, STR_BACK_HOME, al_back_home, NULL);
+	al_spacer(top);
+	button(top, LV_SYMBOL_PLUS "  " STR_ALARMS_NEW, BUTTON_MAIN, al_new_clicked, NULL);
+	al_note = lv_label_create(page_alarms);
+	lv_label_set_text(al_note, STR_ALARMS_TIME_UNKNOWN);
+	lv_label_set_long_mode(al_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(al_note, LV_PCT(100));
+	lv_obj_set_style_text_color(al_note, lv_color_hex(C_WARN), 0);
+	lv_obj_add_flag(al_note, LV_OBJ_FLAG_HIDDEN);
+	al_list = lv_obj_create(page_alarms);
+	lv_obj_remove_style_all(al_list);
+	lv_obj_set_size(al_list, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(al_list, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(al_list, ROW_GAP, 0);
+	lv_obj_remove_flag(al_list, LV_OBJ_FLAG_SCROLLABLE);
+	section(page_alarms, STR_ALARMS_EVERY_ALARM);
+	al_stepper_row(page_alarms, STR_ALARMS_RINGS_FOR, 0, &al_ring_val);
+	al_stepper_row(page_alarms, STR_ALARMS_SNOOZE_FOR, 1, &al_snooze_val);
+	lv_obj_t *vr = lv_obj_create(page_alarms);
+	lv_obj_remove_style_all(vr);
+	lv_obj_set_size(vr, LV_PCT(100), ROW_H);
+	lv_obj_set_flex_flow(vr, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(vr, BUTTON_GAP, 0);
+	lv_obj_remove_flag(vr, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *vl = lv_label_create(vr);
+	lv_label_set_text(vl, STR_ALARMS_VOLUME);
+	lv_obj_set_style_text_color(vl, lv_color_hex(C_TEXT), 0);
+	lv_obj_set_width(vl, 140);
+	al_vol = lv_slider_create(vr);
+	lv_slider_set_range(al_vol, 0, 100);
+	lv_obj_set_height(al_vol, BL_SLIDER_H);
+	lv_obj_set_flex_grow(al_vol, 1);
+	lv_obj_add_event_cb(al_vol, al_vol_released, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(al_vol, al_vol_released, LV_EVENT_PRESS_LOST, NULL);
+	button(vr, STR_ALARMS_TRY, BUTTON_OTHER, al_try_clicked, NULL);
+	al_vol_note = lv_label_create(page_alarms);
+	lv_label_set_text(al_vol_note, STR_ALARMS_DIRECT_NOTE);
+	lv_label_set_long_mode(al_vol_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(al_vol_note, LV_PCT(100));
+	lv_obj_set_style_text_font(al_vol_note, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(al_vol_note, lv_color_hex(C_DIM), 0);
+	lv_obj_add_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* the alarm's page: its time, its days, Save; Delete for one already set */
+
+static void al_edit_show(void) {
+	char t[8];
+	int h = al_edit.hour;
+	if (!clock_24) h = h % 12 ? h % 12 : 12;
+	snprintf(t, sizeof t, clock_24 ? "%02d" : "%d", h);
+	lv_label_set_text(al_hour, t);
+	snprintf(t, sizeof t, "%02d", al_edit.min);
+	lv_label_set_text(al_min, t);
+	lv_label_set_text(lv_obj_get_child(al_ampm, 0), al_edit.hour < 12 ? "am" : "pm");
+	for (int i = 0; i < 7; i++) {
+		if (al_edit.days & (1 << i)) lv_obj_add_state(al_days[i], LV_STATE_CHECKED);
+		else lv_obj_remove_state(al_days[i], LV_STATE_CHECKED);
+	}
+	char w[96];
+	if (!al_edit.days) {
+		char hm[24];
+		al_time_text(hm, sizeof hm, al_edit.hour, al_edit.min);
+		snprintf(w, sizeof w, STR_ALARMS_ONCE_AT, hm);
+	} else {
+		al_days_words(w, sizeof w, &al_edit);
+	}
+	lv_label_set_text(al_days_text, w);
+}
+
+static void al_open_edit(struct alarm *a) {
+	al_editing = a;
+	if (a) {
+		al_edit = *a;
+	} else {
+		memset(&al_edit, 0, sizeof al_edit);
+		al_edit.on = true;
+		// the next hour on the hour, a guess as good as any
+		time_t now = time(NULL);
+		struct tm tm;
+		localtime_r(&now, &tm);
+		al_edit.hour = shell_time_known() ? (tm.tm_hour + 1) % 24 : 7;
+		snprintf(al_edit.sound, sizeof al_edit.sound, "chime");
+	}
+	if (a) lv_obj_remove_flag(al_delete, LV_OBJ_FLAG_HIDDEN);
+	else lv_obj_add_flag(al_delete, LV_OBJ_FLAG_HIDDEN);
+	if (clock_24) lv_obj_add_flag(al_ampm, LV_OBJ_FLAG_HIDDEN);
+	else lv_obj_remove_flag(al_ampm, LV_OBJ_FLAG_HIDDEN);
+	al_edit_show();
+	show_page(page_alarm);
+}
+
+static void al_edit_back(lv_event_t *e) { alarms_page_open(); }
+
+// When it'll ring, said as it's saved: "Rings at 07:30 tomorrow"
+static void al_saved_toast(const struct alarm *a) {
+	long long t = alarms_when(a);
+	if (!t) return;
+	time_t now = time(NULL), at = (time_t)t;
+	struct tm tn, ta;
+	localtime_r(&now, &tn);
+	localtime_r(&at, &ta);
+	char hm[24], s[96];
+	al_time_text(hm, sizeof hm, ta.tm_hour, ta.tm_min);
+	struct tm tm1 = tn;
+	tm1.tm_mday++;
+	tm1.tm_isdst = -1;
+	time_t tomorrow = mktime(&tm1);
+	struct tm tt;
+	localtime_r(&tomorrow, &tt);
+	if (ta.tm_yday == tn.tm_yday && ta.tm_year == tn.tm_year) snprintf(s, sizeof s, STR_ALARMS_RINGS_TODAY, hm);
+	else if (ta.tm_yday == tt.tm_yday && ta.tm_year == tt.tm_year) snprintf(s, sizeof s, STR_ALARMS_RINGS_TOMORROW, hm);
+	else {
+		char wd[24];
+		strftime(wd, sizeof wd, "%A", &ta);
+		snprintf(s, sizeof s, STR_ALARMS_RINGS_ON, hm, wd);
+	}
+	show_toast(s, 3500);
+}
+
+static void al_save_clicked(lv_event_t *e) {
+	struct alarm *a = al_editing;
+	if (!a && !(a = alarms_add())) return;
+	long long ring_until = a->ring_until;
+	*a = al_edit;
+	a->on = true; // (setting it is wanting it)
+	a->ring_until = ring_until;
+	a->done_day = 0;
+	alarms_changed(a);
+	alarms_page_open();
+	al_bell_update();
+	if (shell_time_known()) al_saved_toast(a);
+}
+
+static void al_delete_go(lv_event_t *e) {
+	dialog_close();
+	if (al_editing) alarms_remove(al_editing);
+	al_editing = NULL;
+	alarms_page_open();
+	al_bell_update();
+}
+static void al_delete_clicked(lv_event_t *e) {
+	lv_obj_t *card = dialog_open(NULL, STR_ALARMS_DELETE_ASK, NULL, true);
+	dialog_button(card, STR_ALARMS_DELETE, BUTTON_DANGER, al_delete_go, NULL);
+	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
+}
+
+// The time's buttons: user data is the step, in minutes (an hour is 60); held, they repeat
+static void al_time_step(lv_event_t *e) {
+	int step = (int)(intptr_t)lv_event_get_user_data(e);
+	int m = (al_edit.hour * 60 + al_edit.min + step + 24 * 60) % (24 * 60);
+	if (step == 1 || step == -1) m = al_edit.hour * 60 + (al_edit.min + step + 60) % 60; // (minutes go round, the hour stays)
+	al_edit.hour = m / 60;
+	al_edit.min = m % 60;
+	al_edit_show();
+}
+static void al_ampm_clicked(lv_event_t *e) {
+	al_edit.hour = (al_edit.hour + 12) % 24;
+	al_edit_show();
+}
+static void al_day_clicked(lv_event_t *e) {
+	int i = (int)(intptr_t)lv_event_get_user_data(e);
+	al_edit.days ^= 1 << i;
+	al_edit_show();
+}
+
+// A tap steps once; held, it steps on, and the release that ends the hold adds nothing
+static void al_noop(lv_event_t *e) {}
+static lv_obj_t *al_step_button(lv_obj_t *parent, const char *sym, int step) {
+	lv_obj_t *b = button(parent, sym, BUTTON_OTHER, al_noop, NULL);
+	lv_obj_set_width(b, AL_DIGIT_W);
+	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)step);
+	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)step);
+	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)step);
+	return b;
+}
+
+static lv_obj_t *al_time_col(lv_obj_t *parent, int step, lv_obj_t **digits) {
+	lv_obj_t *c = lv_obj_create(parent);
+	lv_obj_remove_style_all(c);
+	lv_obj_set_size(c, AL_DIGIT_W, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_row(c, 10, 0);
+	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+	al_step_button(c, LV_SYMBOL_UP, step);
+	*digits = lv_label_create(c);
+	lv_obj_set_style_text_font(*digits, &sprite_clock_56, 0);
+	lv_obj_set_style_text_color(*digits, lv_color_hex(C_TEXT), 0);
+	lv_label_set_text(*digits, "00");
+	al_step_button(c, LV_SYMBOL_DOWN, -step);
+	return c;
+}
+
+static void build_alarm(lv_obj_t *scr) {
+	page_alarm = list_page(scr);
+	lv_obj_t *top = al_top_row(page_alarm);
+	back_button(top, STR_BACK_ALARMS, al_edit_back, NULL);
+	al_spacer(top);
+	al_delete = button(top, STR_ALARMS_DELETE, BUTTON_DANGER, al_delete_clicked, NULL);
+	button(top, STR_COMMON_SAVE, BUTTON_MAIN, al_save_clicked, NULL);
+	// below: the time at the left, its days at the right
+	lv_obj_t *body = lv_obj_create(page_alarm);
+	lv_obj_remove_style_all(body);
+	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_pad_top(body, 16, 0);
+	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *time = lv_obj_create(body);
+	lv_obj_remove_style_all(time);
+	lv_obj_set_size(time, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(time, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(time, 12, 0);
+	lv_obj_remove_flag(time, LV_OBJ_FLAG_SCROLLABLE);
+	al_time_col(time, 60, &al_hour);
+	lv_obj_t *colon = lv_label_create(time);
+	lv_label_set_text(colon, ":");
+	lv_obj_set_style_text_font(colon, &sprite_clock_56, 0);
+	lv_obj_set_style_text_color(colon, lv_color_hex(C_TEXT), 0);
+	al_time_col(time, 1, &al_min);
+	al_ampm = button(time, "am", BUTTON_OTHER, al_ampm_clicked, NULL);
+	lv_obj_set_width(al_ampm, 72);
+	lv_obj_set_style_margin_left(al_ampm, 8, 0);
+	lv_obj_t *right = lv_obj_create(body);
+	lv_obj_remove_style_all(right);
+	lv_obj_set_size(right, 7 * AL_DAY_W + 6 * 6, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(right, 12, 0);
+	lv_obj_remove_flag(right, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *h = section(right, STR_ALARMS_REPEATS);
+	lv_obj_set_style_margin_top(h, 0, 0);
+	lv_obj_t *days = lv_obj_create(right);
+	lv_obj_remove_style_all(days);
+	lv_obj_set_size(days, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(days, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(days, 6, 0);
+	lv_obj_remove_flag(days, LV_OBJ_FLAG_SCROLLABLE);
+	for (int i = 0; i < 7; i++) {
+		lv_obj_t *b = al_days[i] = lv_button_create(days);
+		lv_obj_set_size(b, AL_DAY_W, AL_DAY_W + 10);
+		lv_obj_set_style_bg_color(b, lv_color_hex(C_BUTTON_OTHER), 0);
+		lv_obj_set_style_bg_color(b, lv_color_hex(C_ACCENT), LV_STATE_CHECKED);
+		lv_obj_set_style_pad_all(b, 0, 0);
+		lv_obj_t *l = lv_label_create(b);
+		lv_label_set_text(l, al_day_names[i]);
+		lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+		lv_obj_center(l);
+		lv_obj_add_event_cb(b, al_day_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+	}
+	al_days_text = lv_label_create(right);
+	lv_label_set_long_mode(al_days_text, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(al_days_text, LV_PCT(100));
+	lv_obj_set_style_text_color(al_days_text, lv_color_hex(C_DIM), 0);
+	lv_label_set_text(al_days_text, "");
+}
+
+/* the screen while one rings: the time now, big, its name, and Snooze and Stop. Over
+   everything (LVGL's system layer, as the screensaver and Now Playing are, and above them),
+   and main.c gives it the touches, which go to its buttons */
+
+static void ring_time_show(void) {
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	int h = tm.tm_hour;
+	if (!clock_24) h = h % 12 ? h % 12 : 12;
+	char d[8];
+	snprintf(d, sizeof d, clock_24 ? "%02d%02d" : "%2d%02d", h, tm.tm_min);
+	for (int i = 0; i < 4; i++) {
+		char c[2] = { d[i], 0 };
+		if (c[0] == ' ') lv_obj_add_flag(ring_digits[i], LV_OBJ_FLAG_HIDDEN);
+		else lv_obj_remove_flag(ring_digits[i], LV_OBJ_FLAG_HIDDEN);
+		if (c[0] != ' ' && strcmp(lv_label_get_text(ring_digits[i]), c)) lv_label_set_text(ring_digits[i], c);
+	}
+	lv_label_set_text(ring_ampm, clock_24 ? "" : tm.tm_hour < 12 ? "am" : "pm");
+}
+
+// The card's volume the alarm's while it rings, once it's known which card and control that is.
+// What it was is kept in the state directory meanwhile, so if Sprite starts again while it
+// rings, it's that that's put back, not the alarm's own
+static void al_ring_audio(void) {
+	if (!ring_up || ring_vol_saved || !aud_can_slide()) return;
+	FILE *f = fopen(state_path("alarm-volume"), "r");
+	if (f) { // (for this card: the sound may have gone elsewhere since)
+		char card[40];
+		ring_vol_saved = fscanf(f, "%39s %ld %ld %d %d", card, &ring_saved.raw[0], &ring_saved.raw[1], &ring_saved.sw[0], &ring_saved.sw[1]) == 5 && !strcmp(card, aud_out);
+		fclose(f);
+	}
+	if (!ring_vol_saved && audio_volume_save(aud_out, aud_mixer, &ring_saved)) {
+		ring_vol_saved = true;
+		f = fopen(state_path("alarm-volume"), "w");
+		if (f) {
+			fprintf(f, "%s %ld %ld %d %d\n", aud_out, ring_saved.raw[0], ring_saved.raw[1], ring_saved.sw[0], ring_saved.sw[1]);
+			fflush(f);
+			fsync(fileno(f));
+			fclose(f);
+		}
+	}
+	if (ring_vol_saved) audio_set_volume(aud_out, aud_mixer, alarms_volume());
+}
+
+static void ring_snooze_clicked(lv_event_t *e) {
+	bool trial = alarms_trying();
+	int m = alarms_snooze_min();
+	alarms_snooze();
+	if (trial) return;
+	time_t at = time(NULL) + m * 60;
+	struct tm tm;
+	localtime_r(&at, &tm);
+	char hm[24], s[64];
+	al_time_text(hm, sizeof hm, tm.tm_hour, tm.tm_min);
+	snprintf(s, sizeof s, STR_ALARMS_SNOOZED_TILL, hm);
+	show_toast(s, 4000);
+	al_bell_update();
+	if (showing(page_alarms)) al_list_show();
+}
+static void ring_stop_clicked(lv_event_t *e) {
+	alarms_stop();
+	al_bell_update();
+	if (showing(page_alarms)) al_list_show();
+}
+
+static lv_obj_t *ring_button(const char *text, enum button_role role, lv_event_cb_t cb) {
+	lv_obj_t *b = button(ring_scr, text, role, cb, NULL);
+	lv_obj_set_size(b, AL_RING_BTN_W, AL_RING_BTN_H);
+	lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &lv_font_montserrat_28, 0);
+	return b;
+}
+
+static void ring_build(void) {
+	ring_scr = lv_obj_create(lv_layer_sys());
+	lv_obj_remove_style_all(ring_scr);
+	lv_obj_set_size(ring_scr, SPRITE_W, SPRITE_H);
+	lv_obj_set_style_bg_color(ring_scr, lv_color_hex(C_BG), 0);
+	lv_obj_set_style_bg_opa(ring_scr, LV_OPA_COVER, 0);
+	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_CLICKABLE); // (a touch beside the buttons goes no further)
+	// the time: four digits in a row, a colon of two dots between them
+	lv_obj_t *row = lv_obj_create(ring_scr);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, 4, 0);
+	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 24);
+	for (int i = 0; i < 4; i++) {
+		if (i == 2) {
+			ring_colon = lv_obj_create(row);
+			lv_obj_remove_style_all(ring_colon);
+			lv_obj_set_size(ring_colon, 44, 120);
+			lv_obj_remove_flag(ring_colon, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+			for (int k = 0; k < 2; k++) {
+				lv_obj_t *dot = lv_obj_create(ring_colon);
+				lv_obj_remove_style_all(dot);
+				lv_obj_set_size(dot, 20, 20);
+				lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+				lv_obj_set_style_bg_color(dot, lv_color_hex(C_TEXT), 0);
+				lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+				lv_obj_align(dot, LV_ALIGN_CENTER, 0, k ? 30 : -30);
+			}
+		}
+		ring_digits[i] = lv_label_create(row);
+		lv_obj_set_style_text_font(ring_digits[i], &sprite_clock_180, 0);
+		lv_obj_set_style_text_color(ring_digits[i], lv_color_hex(C_TEXT), 0);
+		lv_label_set_text(ring_digits[i], "0");
+	}
+	ring_ampm = lv_label_create(row);
+	lv_obj_set_style_text_font(ring_ampm, &sprite_clock_56, 0);
+	lv_obj_set_style_text_color(ring_ampm, lv_color_hex(C_DIM), 0);
+	lv_obj_set_style_margin_left(ring_ampm, 12, 0);
+	lv_label_set_text(ring_ampm, "");
+	ring_label = lv_label_create(ring_scr);
+	lv_obj_set_style_text_font(ring_label, &pkg_font_28, 0);
+	lv_obj_set_style_text_color(ring_label, lv_color_hex(C_DIM), 0);
+	lv_obj_set_width(ring_label, SPRITE_W - 2 * CONTENT_X);
+	lv_obj_set_style_text_align(ring_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(ring_label, LV_LABEL_LONG_DOT);
+	lv_obj_align(ring_label, LV_ALIGN_TOP_MID, 0, 262);
+	// Snooze at the left, Stop at the right (where a dialog's action is)
+	int gap = SPRITE_W - 2 * AL_RING_BTN_W - 2 * CONTENT_X;
+	ring_snooze = ring_button(STR_ALARMS_SNOOZE, BUTTON_OTHER, ring_snooze_clicked);
+	lv_obj_align(ring_snooze, LV_ALIGN_BOTTOM_LEFT, CONTENT_X, -CONTENT_X);
+	lv_obj_t *stop = ring_button(STR_ALARMS_STOP, BUTTON_MAIN, ring_stop_clicked);
+	lv_obj_align(stop, LV_ALIGN_BOTTOM_LEFT, CONTENT_X + AL_RING_BTN_W + gap, -CONTENT_X);
+	lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Once a second while it rings: the time, and, in the dark, the screen kept lit (a glance, at
+// automatic brightness's lowest: of-backlight holds one 15 s)
+static void ring_tick(lv_timer_t *t) {
+	ring_time_show();
+	if (lv_tick_elaps(ring_glance_at) >= GLANCE_REPEAT_MS) {
+		ring_glance_at = lv_tick_get();
+		if (sleeping) { sprite_set_asleep(false); shell_wake(); }
+		else glance(); // (of-backlight does nothing with it unless it's dark)
+	}
+	if (audio_alarm_state() < 0) lv_label_set_text(ring_label, STR_ALARMS_NO_SOUND);
+}
+
+void shell_alarm_ring(const struct alarm *a) {
+	if (!ring_scr) ring_build();
+	// What's over the screen goes: the screensaver (and Now Playing with it), the bar's slider, the pull-down
+	if (screensaver_active() || sprite_saver_fading()) shell_screensaver_tap();
+	if (nowplaying_shown()) nowplaying_close();
+	bar_vol_hide();
+	pull_dismiss();
+	// lit
+	if (sleeping) shell_wake();
+	else glance();
+	ring_glance_at = lv_tick_get();
+	ring_time_show();
+	lv_label_set_text(ring_label, a->label[0] ? a->label : STR_ALARMS_ALARM);
+	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(ring_scr);
+	ring_up = true;
+	sprite_set_alarm(true);
+	// Its sound, at its volume: an app that's playing stops for it, and the card's volume is the alarm's while it rings (where the OpenFrame sets it)
+	nowplaying_alarm(true);
+	al_ring_audio();
+	const char *own = NULL; // the OpenFrame's own card, if the sound's going elsewhere: there, if the output won't play it
+	for (int i = 0; i < aud_n; i++)
+		if (!strcmp(aud_cards[i].kind, "builtin") && strcmp(aud_cards[i].id, aud_out)) own = aud_cards[i].id;
+	audio_alarm_start(own);
+	if (!ring_timer) ring_timer = lv_timer_create(ring_tick, 1000, NULL);
+	sprite_request_frame();
+	sprite_lvgl_kick();
+}
+
+static void alarms_go(lv_timer_t *t) { alarms_live = true; }
+
+void shell_alarm_quiet(void) {
+	audio_alarm_stop();
+	if (ring_vol_saved && aud_can_slide()) audio_volume_restore(aud_out, aud_mixer, &ring_saved);
+	ring_vol_saved = false;
+	unlink(state_path("alarm-volume"));
+	nowplaying_alarm(false);
+	if (ring_timer) {
+		lv_timer_delete(ring_timer);
+		ring_timer = NULL;
+	}
+	if (ring_scr) lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
+	ring_up = false;
+	sprite_set_alarm(false);
+	al_bell_update();
+	if (showing(page_alarms)) al_list_show();
+	sprite_request_frame();
+	sprite_lvgl_kick();
+}
+
 /* ---- the welcome: once, at the first start of a new system (or one that's been erased) ---- */
 
 // Marked done in sprite's state directory (welcomed), which of-reset empties.
@@ -7215,10 +7967,14 @@ void shell_init(void *pixels) {
 	build_netinfo(scr);
 	build_news(scr);
 	build_shop(scr);
+	build_alarms(scr);
+	build_alarm(scr);
 	build_entry(scr);
 	screensaver_build();
 	nowplaying_init(); // (over the flip clock, on the same layer)
 	updating_resume();
+	lv_timer_t *al = lv_timer_create(alarms_go, 500, NULL);
+	lv_timer_set_repeat_count(al, 1);
 	if (access(state_path("welcomed"), F_OK)) {
 		lv_timer_t *w = lv_timer_create(welcome_show, 1500, NULL);
 		lv_timer_set_repeat_count(w, 1);
