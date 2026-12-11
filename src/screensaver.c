@@ -2,7 +2,8 @@
 // flaps that flip as they change, and the date under them, its day's number in a box beside
 // the weekday and month (as the OpenFrame's first screensaver had them). Drawn on LVGL's
 // system layer, over everything; shell.c starts and stops it (display sleep's timing) and
-// main.c shows the shell over any app while it's up.
+// main.c shows the shell over any app while it's up. An alarm ringing has it too, without the
+// date, its own name and buttons there instead (shell.c's ring screen, over it).
 //
 // Each flap is a card of four halves: the new digit's top and the old one's bottom stay put,
 // and over them the old top folds down onto the hinge, then the new bottom falls from it.
@@ -42,6 +43,7 @@ static struct flap flaps[4];
 static lv_timer_t *ss_timer;
 static int shown_min = -1;
 static bool shown_known;
+static bool for_alarm;           // up for an alarm (screensaver_alarm), not as the screensaver
 
 // A half of a flap: the card's colour, clipped to its half, the digit centred on the whole
 // card's height (so each half shows its part)
@@ -227,6 +229,8 @@ void screensaver_build(void) {
 	lv_obj_set_style_text_font(ampm, &lv_font_montserrat_28, 0);
 	lv_obj_set_style_text_color(ampm, lv_color_hex(C_DATE_DIM), 0);
 	lv_label_set_text(ampm, "");
+	lv_obj_set_width(ampm, FLAP_W); // (the flap's width, right-aligned: placed while it's empty, its text's own width would push it past the flap's edge)
+	lv_obj_set_style_text_align(ampm, LV_TEXT_ALIGN_RIGHT, 0);
 	lv_obj_align_to(ampm, flaps[3].card, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, 6);
 	// The date under it: the day's number in a box, then the weekday over the month, the month
 	// level with the number (the row's ends aligned, the column raised by the box's border and
@@ -267,10 +271,12 @@ void screensaver_build(void) {
 	lv_obj_add_flag(ss, LV_OBJ_FLAG_HIDDEN);
 }
 
-bool screensaver_active(void) { return ss && !lv_obj_has_flag(ss, LV_OBJ_FLAG_HIDDEN); }
+static void ss_hide(void);
+
+bool screensaver_active(void) { return ss && !for_alarm && !lv_obj_has_flag(ss, LV_OBJ_FLAG_HIDDEN); }
 
 void screensaver_start(void) {
-	if (!ss || screensaver_active()) return;
+	if (!ss || for_alarm || screensaver_active()) return;
 	ss_show(false);
 	lv_obj_remove_flag(ss, LV_OBJ_FLAG_HIDDEN);
 	ss_timer = lv_timer_create(ss_tick, 1000, NULL);
@@ -279,6 +285,11 @@ void screensaver_start(void) {
 
 void screensaver_stop(void) {
 	if (!screensaver_active()) return;
+	ss_hide();
+	sprite_set_covered(false);
+}
+
+static void ss_hide(void) {
 	lv_obj_add_flag(ss, LV_OBJ_FLAG_HIDDEN);
 	if (ss_timer) lv_timer_delete(ss_timer);
 	ss_timer = NULL;
@@ -288,5 +299,23 @@ void screensaver_stop(void) {
 		flaps[i].now = 0; // none: the next start sets every flap, a blank one too
 	}
 	shown_min = -1;
-	sprite_set_covered(false);
+}
+
+// The flip clock for an alarm that's ringing, without the date (the ring screen's name and
+// buttons go there), or put away after. The screensaver's ended first (shell.c); what covers
+// the apps meanwhile is the alarm's (sprite_set_alarm), not this
+void screensaver_alarm(bool on) {
+	if (!ss || on == for_alarm) return;
+	if (on) {
+		if (screensaver_active()) screensaver_stop();
+		for_alarm = true;
+		lv_obj_add_flag(date_row, LV_OBJ_FLAG_HIDDEN);
+		ss_show(false);
+		lv_obj_remove_flag(ss, LV_OBJ_FLAG_HIDDEN);
+		ss_timer = lv_timer_create(ss_tick, 1000, NULL);
+	} else {
+		ss_hide();
+		lv_obj_remove_flag(date_row, LV_OBJ_FLAG_HIDDEN);
+		for_alarm = false;
+	}
 }

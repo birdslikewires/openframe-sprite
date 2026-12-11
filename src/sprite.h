@@ -235,6 +235,7 @@ int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 it
 void screensaver_build(void);
 void screensaver_start(void);
 void screensaver_stop(void);
+void screensaver_alarm(bool on);              // the flip clock without its date, for an alarm ringing (shell.c's ring screen over it)
 bool screensaver_active(void);
 // nowplaying.c: Now Playing, what a service or an app is playing (Shairport Sync's metadata, or a radio's), full screen
 void nowplaying_init(void);

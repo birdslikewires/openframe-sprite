@@ -112,7 +112,7 @@ static void al_ring_audio(void);
 static void al_bell_update(void);
 static void al_bell_place(void);
 static void alarms_page_open(void);
-extern const lv_font_t sprite_clock_180, sprite_clock_56;
+extern const lv_font_t sprite_clock_56;
 enum { NETINFO_ETH, NETINFO_WIFI };
 static int netinfo_kind; // the interface page_netinfo is about: the row tapped
 static lv_obj_t *dots, *gear;         // page dots and the Settings gear, in the status bar
@@ -7149,15 +7149,21 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_CARD_H 88
 #define AL_DAY_W 46       // a day's button on the alarm's page
 #define AL_DIGIT_W 120    // the time's hours and minutes, each a column with a button above and below
-#define AL_RING_BTN_W 340
+// the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
+#define AL_RING_BTN_W 314
 #define AL_RING_BTN_H 96
+#define AL_RING_BTN_GAP 56
+#define AL_RING_BTN_BOTTOM 36
+#define AL_RING_LABEL_Y 283 // (halfway between the flaps and the buttons)
+#define AL_RING_LABEL_W 460
+#define AL_RING_DIM 0x8b97a3 // (the flip clock's own dim)
 
 static const int al_minutes[] = { 1, 2, 3, 5, 10, 15, 20, 30 }; // the choices for ringing and snoozing
 static lv_obj_t *al_list, *al_note, *al_ring_val, *al_snooze_val, *al_vol, *al_vol_note;
 static struct alarm *al_editing;  // the alarm the alarm's page is setting (NULL: a new one)
 static struct alarm al_edit;      // ... as it's being set
 static lv_obj_t *al_hour, *al_min, *al_ampm, *al_days[7], *al_days_text, *al_delete;
-static lv_obj_t *ring_scr, *ring_digits[4], *ring_colon, *ring_ampm, *ring_label, *ring_snooze;
+static lv_obj_t *ring_scr, *ring_label, *ring_snooze;
 static lv_timer_t *ring_timer;
 static struct audio_level ring_saved; // the volume before the alarm set its own, put back after
 static bool ring_vol_saved;
@@ -7655,26 +7661,10 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_label_set_text(al_days_text, "");
 }
 
-/* the screen while one rings: the time now, big, its name, and Snooze and Stop. Over
-   everything (LVGL's system layer, as the screensaver and Now Playing are, and above them),
-   and main.c gives it the touches, which go to its buttons */
-
-static void ring_time_show(void) {
-	time_t now = time(NULL);
-	struct tm tm;
-	localtime_r(&now, &tm);
-	int h = tm.tm_hour;
-	if (!clock_24) h = h % 12 ? h % 12 : 12;
-	char d[8];
-	snprintf(d, sizeof d, clock_24 ? "%02d%02d" : "%2d%02d", h, tm.tm_min);
-	for (int i = 0; i < 4; i++) {
-		char c[2] = { d[i], 0 };
-		if (c[0] == ' ') lv_obj_add_flag(ring_digits[i], LV_OBJ_FLAG_HIDDEN);
-		else lv_obj_remove_flag(ring_digits[i], LV_OBJ_FLAG_HIDDEN);
-		if (c[0] != ' ' && strcmp(lv_label_get_text(ring_digits[i]), c)) lv_label_set_text(ring_digits[i], c);
-	}
-	lv_label_set_text(ring_ampm, clock_24 ? "" : tm.tm_hour < 12 ? "am" : "pm");
-}
+/* the screen while one rings: the flip clock (screensaver.c, without its date) and over it,
+   where the date was, the alarm's name, and Snooze and Stop. Over everything (LVGL's system
+   layer, as the screensaver and Now Playing are), and main.c gives it the touches, which go
+   to its buttons */
 
 // The card's volume the alarm's while it rings, once it's known which card and control that is.
 // What it was is kept in the state directory meanwhile, so if Sprite starts again while it
@@ -7733,68 +7723,30 @@ static lv_obj_t *ring_button(const char *text, enum button_role role, lv_event_c
 }
 
 static void ring_build(void) {
-	ring_scr = lv_obj_create(lv_layer_sys());
+	ring_scr = lv_obj_create(lv_layer_sys()); // (clear: the flip clock shows through)
 	lv_obj_remove_style_all(ring_scr);
 	lv_obj_set_size(ring_scr, SPRITE_W, SPRITE_H);
-	lv_obj_set_style_bg_color(ring_scr, lv_color_hex(C_BG), 0);
-	lv_obj_set_style_bg_opa(ring_scr, LV_OPA_COVER, 0);
 	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_CLICKABLE); // (a touch beside the buttons goes no further)
-	// the time: four digits in a row, a colon of two dots between them
-	lv_obj_t *row = lv_obj_create(ring_scr);
-	lv_obj_remove_style_all(row);
-	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(row, 4, 0);
-	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 24);
-	for (int i = 0; i < 4; i++) {
-		if (i == 2) {
-			ring_colon = lv_obj_create(row);
-			lv_obj_remove_style_all(ring_colon);
-			lv_obj_set_size(ring_colon, 44, 120);
-			lv_obj_remove_flag(ring_colon, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-			for (int k = 0; k < 2; k++) {
-				lv_obj_t *dot = lv_obj_create(ring_colon);
-				lv_obj_remove_style_all(dot);
-				lv_obj_set_size(dot, 20, 20);
-				lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-				lv_obj_set_style_bg_color(dot, lv_color_hex(C_TEXT), 0);
-				lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-				lv_obj_align(dot, LV_ALIGN_CENTER, 0, k ? 30 : -30);
-			}
-		}
-		ring_digits[i] = lv_label_create(row);
-		lv_obj_set_style_text_font(ring_digits[i], &sprite_clock_180, 0);
-		lv_obj_set_style_text_color(ring_digits[i], lv_color_hex(C_TEXT), 0);
-		lv_label_set_text(ring_digits[i], "0");
-	}
-	ring_ampm = lv_label_create(row);
-	lv_obj_set_style_text_font(ring_ampm, &sprite_clock_56, 0);
-	lv_obj_set_style_text_color(ring_ampm, lv_color_hex(C_DIM), 0);
-	lv_obj_set_style_margin_left(ring_ampm, 12, 0);
-	lv_label_set_text(ring_ampm, "");
+	// the name under the flaps (am or pm, a 12-hour clock's, is under the last one, at the right)
 	ring_label = lv_label_create(ring_scr);
 	lv_obj_set_style_text_font(ring_label, &pkg_font_28, 0);
-	lv_obj_set_style_text_color(ring_label, lv_color_hex(C_DIM), 0);
-	lv_obj_set_width(ring_label, SPRITE_W - 2 * CONTENT_X);
+	lv_obj_set_style_text_color(ring_label, lv_color_hex(AL_RING_DIM), 0);
+	lv_obj_set_width(ring_label, AL_RING_LABEL_W);
 	lv_obj_set_style_text_align(ring_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_long_mode(ring_label, LV_LABEL_LONG_DOT);
-	lv_obj_align(ring_label, LV_ALIGN_TOP_MID, 0, 262);
-	// Snooze at the left, Stop at the right (where a dialog's action is)
-	int gap = SPRITE_W - 2 * AL_RING_BTN_W - 2 * CONTENT_X;
+	lv_obj_align(ring_label, LV_ALIGN_TOP_MID, 0, AL_RING_LABEL_Y);
+	// Snooze under the hours, Stop under the minutes (at the right, where a dialog's action is)
 	ring_snooze = ring_button(STR_ALARMS_SNOOZE, BUTTON_OTHER, ring_snooze_clicked);
-	lv_obj_align(ring_snooze, LV_ALIGN_BOTTOM_LEFT, CONTENT_X, -CONTENT_X);
+	lv_obj_align(ring_snooze, LV_ALIGN_BOTTOM_LEFT, (SPRITE_W - AL_RING_BTN_GAP) / 2 - AL_RING_BTN_W, -AL_RING_BTN_BOTTOM);
 	lv_obj_t *stop = ring_button(STR_ALARMS_STOP, BUTTON_MAIN, ring_stop_clicked);
-	lv_obj_align(stop, LV_ALIGN_BOTTOM_LEFT, CONTENT_X + AL_RING_BTN_W + gap, -CONTENT_X);
+	lv_obj_align(stop, LV_ALIGN_BOTTOM_LEFT, (SPRITE_W + AL_RING_BTN_GAP) / 2, -AL_RING_BTN_BOTTOM);
 	lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
 }
 
 // Once a second while it rings: the time, and, in the dark, the screen kept lit (a glance, at
 // automatic brightness's lowest: of-backlight holds one 15 s)
 static void ring_tick(lv_timer_t *t) {
-	ring_time_show();
 	if (lv_tick_elaps(ring_glance_at) >= GLANCE_REPEAT_MS) {
 		ring_glance_at = lv_tick_get();
 		if (sleeping) { sprite_set_asleep(false); shell_wake(); }
@@ -7814,7 +7766,7 @@ void shell_alarm_ring(const struct alarm *a) {
 	if (sleeping) shell_wake();
 	else glance();
 	ring_glance_at = lv_tick_get();
-	ring_time_show();
+	screensaver_alarm(true);
 	lv_label_set_text(ring_label, a->label[0] ? a->label : STR_ALARMS_ALARM);
 	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(ring_scr);
@@ -7845,6 +7797,7 @@ void shell_alarm_quiet(void) {
 		ring_timer = NULL;
 	}
 	if (ring_scr) lv_obj_add_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
+	screensaver_alarm(false);
 	ring_up = false;
 	sprite_set_alarm(false);
 	al_bell_update();
