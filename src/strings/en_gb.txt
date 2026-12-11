@@ -947,19 +947,20 @@ alarms.sat = Sat
 alarms.sun = Sun
 # Under an alarm's days, and as Snooze is tapped (%s is the time: 07:35)
 alarms.snoozed_till = Snoozed till %s
-# The heading over what every alarm shares
-alarms.every_alarm = Every alarm
-# How long an alarm rings if nobody stops it
+# On each alarm's card, under its days: how long it rings, its snooze and its volume (%s are times, 5 minutes; %d is the volume; %% is a percent sign), and without the volume when Direct to DAC is on
+alarms.summary = Rings %s, snooze %s, volume %d%%
+alarms.summary_direct = Rings %s, snooze %s
+# On an alarm's page: how long it rings if nobody stops it
 alarms.rings_for = Rings for
 # How long Snooze puts it off for
 alarms.snooze_for = Snooze for
 alarms.one_minute = 1 minute
 alarms.minutes = %d minutes
-# How loud alarms are, and the button that rings one now to hear it
+# How loud it is, and the button that rings one now to hear it
 alarms.volume = Volume
 alarms.try = Try it
 # Under the volume, when a USB DAC is set to Direct to DAC (we don't set its volume then)
-alarms.direct_note = With Direct to DAC on, your amplifier decides how loud alarms are.
+alarms.direct_note = With Direct to DAC on, your amplifier decides how loud it is.
 # An alarm's page: the heading over its days, and what they mean when none are chosen (%s is the time)
 alarms.repeats = Repeats
 alarms.once_at = Once, at the next %s

@@ -197,6 +197,9 @@ struct alarm {
 	uint8_t days;            // the days it rings on, bit 0 Monday to bit 6 Sunday; none: once, at the time's next turn
 	char sound[64];          // "chime"
 	char label[64];          // its name, or ""
+	int ring_min;            // how long it rings unanswered, in minutes
+	int snooze_min;          // how long Snooze puts it off
+	int volume;              // 1-100, the sound card's volume while it rings
 	long long since;         // set (or switched on, or changed) at: it rings only at a time after this
 	int done_day;            // the last day (20261211) it rang, or was missed, on
 	long long snooze;        // snoozed till (0: not)
@@ -208,20 +211,15 @@ struct alarm *alarms_get(int i);
 struct alarm *alarms_add(void);               // a new one (switched on, at 00:00, once): set it, then alarms_changed
 void alarms_changed(struct alarm *a);         // set, switched on or off, or changed: it counts from now; saved
 void alarms_remove(struct alarm *a);
+void alarms_defaults(struct alarm *a, bool all); // ringing, snooze and volume: the defaults (all), or where they're out of range
 void alarms_save(void);
 long long alarms_when(const struct alarm *a); // when it rings next (0: it won't)
 long long alarms_next(int *which);            // when the next alarm rings (0: none), and which
-int alarms_ring_min(void);                    // how long one rings unanswered, in minutes
-int alarms_snooze_min(void);
-int alarms_volume(void);                      // 0-100, the sound card's volume while one rings
-void alarms_set_ring_min(int m);
-void alarms_set_snooze_min(int m);
-void alarms_set_volume(int v);
 void alarms_tick(void);                       // once a second: one due rings (shell_alarm_ring)
 int alarms_ringing(void);                     // the one ringing, or -1
 void alarms_stop(void);                       // Stop: it goes quiet (shell_alarm_quiet)
 void alarms_snooze(void);                     // Snooze: quiet, and rings again in alarms_snooze_min
-void alarms_try(void);                        // the Try it button: an alarm's sound and screen, now, for a minute at most
+void alarms_try(const struct alarm *like);    // the Try it button: an alarm's sound (at like's volume) and screen, now, for a minute at most
 bool alarms_trying(void);
 void shell_alarm_ring(const struct alarm *a); // shell.c: the alarm's screen, its sound, the screen lit
 void shell_alarm_quiet(void);                 // and gone

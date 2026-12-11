@@ -673,6 +673,7 @@ static void clock_layout(void) {
 	// The date where the widest time ends, so it never moves as the time does; the clock's
 	// touch target fits the time as it is, its pressed light centred on it
 	lv_obj_align(bar_date, LV_ALIGN_LEFT_MID, CLOCK_PAD + w + CLK_DATE_GAP, 0);
+	al_bell_place(); // (beside the date, wherever that's gone)
 }
 
 static void updating_check(void);
@@ -7146,11 +7147,14 @@ static void build_shop(lv_obj_t *scr) {
 
 /* ---- Alarms: a built-in (apps/alarms.app, builtin=alarms), from its tile, the bar's clock, or
    the bell beside it while an alarm's set. alarms.c keeps them and says when one rings; here are
-   its page (the alarms, a card each with its switch, and what every alarm shares: how long one
-   rings, the snooze, the volume), the page for setting one, and the screen that shows over
-   everything while one rings. ---- */
+   its page (the alarms, a card each, full width, with what it's set to and its switch), the
+   page for setting one (its time, days, how long it rings, its snooze and its volume), and the
+   screen that shows over everything while one rings. ---- */
 
-#define AL_CARD_H 88
+#define AL_CARD_H 88          // (more with a line for its snooze)
+#define AL_CARD_SNOOZED_H 108
+#define AL_CARD_PAD 24
+#define AL_CARD_TEXT_X(h24) ((h24) ? 170 : 200) // its words, after the time (and am or pm)
 #define AL_DAY_W 46       // a day's button on the alarm's page
 #define AL_DIGIT_W 120    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
@@ -7164,6 +7168,7 @@ static void build_shop(lv_obj_t *scr) {
 
 static const int al_minutes[] = { 1, 2, 3, 5, 10, 15, 20, 30 }; // the choices for ringing and snoozing
 static lv_obj_t *al_list, *al_note, *al_ring_val, *al_snooze_val, *al_vol, *al_vol_note;
+static int ring_volume = 70, ring_snooze_min = 5; // the ringing alarm's (shell_alarm_ring)
 static struct alarm *al_editing;  // the alarm the alarm's page is setting (NULL: a new one)
 static struct alarm al_edit;      // ... as it's being set
 static lv_obj_t *al_hour, *al_min, *al_ampm, *al_days[7], *al_days_text, *al_delete;
@@ -7227,6 +7232,10 @@ static void al_bell_update(void) {
 
 static void al_open_edit(struct alarm *a);
 static void al_list_show(void);
+static void al_edit_show(void);
+
+// The volume's the sound card's: with none the OpenFrame sets (Direct to DAC), the amplifier's
+static bool al_vol_here(void) { return aud_can_slide() || !aud_known; }
 
 static void al_card_clicked(lv_event_t *e) { al_open_edit(lv_event_get_user_data(e)); }
 
@@ -7241,11 +7250,11 @@ static void al_switched(lv_event_t *e) {
 static void al_card(struct alarm *a) {
 	lv_obj_t *c = lv_obj_create(al_list);
 	lv_obj_remove_style_all(c);
-	lv_obj_set_size(c, LV_PCT(100), AL_CARD_H);
+	lv_obj_set_size(c, LV_PCT(100), a->snooze ? AL_CARD_SNOOZED_H : AL_CARD_H);
 	lv_obj_set_style_bg_color(c, lv_color_hex(C_CARD), 0);
 	lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(c, lv_color_hex(0x2a3440), LV_STATE_PRESSED);
-	lv_obj_set_style_pad_hor(c, 24, 0);
+	lv_obj_set_style_pad_hor(c, AL_CARD_PAD, 0);
 	lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(c, al_card_clicked, LV_EVENT_CLICKED, a);
@@ -7265,14 +7274,31 @@ static void al_card(struct alarm *a) {
 		lv_obj_set_style_text_color(ap, lv_color_hex(col), 0);
 		lv_obj_align_to(ap, tl, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -10);
 	}
-	// what days, and if it's snoozed, till when
-	lv_obj_t *dl = lv_label_create(c);
+	// what days, what it's set to, and if it's snoozed, till when
+	lv_obj_t *words = lv_obj_create(c);
+	lv_obj_remove_style_all(words);
+	lv_obj_set_size(words, SPRITE_W - 2 * BACK_X - 2 * AL_CARD_PAD - AL_CARD_TEXT_X(clock_24) - 72 - 16, LV_SIZE_CONTENT); // (up to the switch)
+	lv_obj_set_flex_flow(words, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(words, 4, 0);
+	lv_obj_remove_flag(words, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_align(words, LV_ALIGN_LEFT_MID, AL_CARD_TEXT_X(clock_24), 0);
+	lv_obj_t *dl = lv_label_create(words);
 	al_days_words(t, sizeof t, a);
 	lv_label_set_text(dl, t);
 	lv_obj_set_style_text_color(dl, lv_color_hex(col), 0);
-	lv_obj_set_width(dl, 300);
+	lv_obj_set_size(dl, LV_PCT(100), lv_font_get_line_height(lv_obj_get_style_text_font(dl, 0)));
 	lv_label_set_long_mode(dl, LV_LABEL_LONG_DOT);
-	lv_obj_align(dl, LV_ALIGN_LEFT_MID, 240, a->snooze ? -12 : 0);
+	char r[24], z[24], sum[96];
+	al_minutes_text(r, sizeof r, a->ring_min);
+	al_minutes_text(z, sizeof z, a->snooze_min);
+	if (al_vol_here()) snprintf(sum, sizeof sum, STR_ALARMS_SUMMARY, r, z, a->volume);
+	else snprintf(sum, sizeof sum, STR_ALARMS_SUMMARY_DIRECT, r, z);
+	lv_obj_t *su = lv_label_create(words);
+	lv_label_set_text(su, sum);
+	lv_obj_set_style_text_font(su, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(su, lv_color_hex(C_DIM), 0);
+	lv_obj_set_size(su, LV_PCT(100), lv_font_get_line_height(&lv_font_montserrat_16)); // (one line: its end dotted if it's too long, not wrapped)
+	lv_label_set_long_mode(su, LV_LABEL_LONG_DOT);
 	if (a->snooze) {
 		time_t s = (time_t)a->snooze;
 		struct tm tm;
@@ -7280,11 +7306,10 @@ static void al_card(struct alarm *a) {
 		char hm[24], line[64];
 		al_time_text(hm, sizeof hm, tm.tm_hour, tm.tm_min);
 		snprintf(line, sizeof line, STR_ALARMS_SNOOZED_TILL, hm);
-		lv_obj_t *sl = lv_label_create(c);
+		lv_obj_t *sl = lv_label_create(words);
 		lv_label_set_text(sl, line);
 		lv_obj_set_style_text_font(sl, &lv_font_montserrat_16, 0);
 		lv_obj_set_style_text_color(sl, lv_color_hex(C_ACCENT), 0);
-		lv_obj_align(sl, LV_ALIGN_LEFT_MID, 240, 14);
 	}
 	lv_obj_t *sw = lv_switch_create(c);
 	lv_obj_set_size(sw, 72, 38);
@@ -7306,21 +7331,6 @@ static void al_list_show(void) {
 		lv_obj_set_style_pad_ver(l, 12, 0);
 	}
 	for (int i = 0; i < alarms_count(); i++) al_card(alarms_get(i));
-	char t[32];
-	al_minutes_text(t, sizeof t, alarms_ring_min());
-	set_text(al_ring_val, t);
-	al_minutes_text(t, sizeof t, alarms_snooze_min());
-	set_text(al_snooze_val, t);
-	if (!lv_obj_has_state(al_vol, LV_STATE_PRESSED)) lv_slider_set_value(al_vol, alarms_volume(), LV_ANIM_OFF);
-	// the volume's the sound card's: with none the OpenFrame sets (Direct to DAC), the amplifier's
-	bool vol_here = aud_can_slide() || !aud_known;
-	if (vol_here) {
-		lv_obj_remove_state(al_vol, LV_STATE_DISABLED);
-		lv_obj_add_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
-	} else {
-		lv_obj_add_state(al_vol, LV_STATE_DISABLED);
-		lv_obj_remove_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
-	}
 }
 
 static void alarms_page_open(void) {
@@ -7346,18 +7356,18 @@ static void al_new_clicked(lv_event_t *e) {
 // A step through al_minutes: user data is which (0 ringing, 1 snoozing) * 2, +1 for longer
 static void al_minutes_step(lv_event_t *e) {
 	intptr_t u = (intptr_t)lv_event_get_user_data(e);
-	int cur = u / 2 ? alarms_snooze_min() : alarms_ring_min(), n = sizeof al_minutes / sizeof al_minutes[0], i = 0;
+	int cur = u / 2 ? al_edit.snooze_min : al_edit.ring_min, n = sizeof al_minutes / sizeof al_minutes[0], i = 0;
 	while (i < n - 1 && al_minutes[i] < cur) i++; // the first that isn't shorter (one set by hand may be between two)
 	if (!(u % 2)) i--;
 	else if (al_minutes[i] == cur) i++;
 	if (i < 0) i = 0;
 	if (i > n - 1) i = n - 1;
-	if (u / 2) alarms_set_snooze_min(al_minutes[i]);
-	else alarms_set_ring_min(al_minutes[i]);
-	al_list_show();
+	if (u / 2) al_edit.snooze_min = al_minutes[i];
+	else al_edit.ring_min = al_minutes[i];
+	al_edit_show();
 }
 
-// A row: its name at the left, and at the right [-] value [+]
+// A row: its name at the left, and at the right [-] value [+] (in the alarm's page's right column, under its days)
 static lv_obj_t *al_stepper_row(lv_obj_t *parent, const char *name, int which, lv_obj_t **val) {
 	lv_obj_t *row = lv_obj_create(parent);
 	lv_obj_remove_style_all(row);
@@ -7370,20 +7380,20 @@ static lv_obj_t *al_stepper_row(lv_obj_t *parent, const char *name, int which, l
 	lv_label_set_text(l, name);
 	lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
 	lv_obj_set_flex_grow(l, 1);
-	lv_obj_set_width(button(row, LV_SYMBOL_MINUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2)), BUTTON_H + 8);
+	lv_obj_set_width(button(row, LV_SYMBOL_MINUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2)), BUTTON_H);
 	*val = lv_label_create(row);
-	lv_obj_set_width(*val, 140);
+	lv_obj_set_width(*val, 112);
 	lv_obj_set_style_text_align(*val, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_color(*val, lv_color_hex(C_TEXT), 0);
 	lv_label_set_text(*val, "");
-	lv_obj_set_width(button(row, LV_SYMBOL_PLUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2 + 1)), BUTTON_H + 8);
+	lv_obj_set_width(button(row, LV_SYMBOL_PLUS, BUTTON_OTHER, al_minutes_step, (void *)(intptr_t)(which * 2 + 1)), BUTTON_H);
 	return row;
 }
 
-static void al_vol_released(lv_event_t *e) { alarms_set_volume(lv_slider_get_value(al_vol)); }
+static void al_vol_changed(lv_event_t *e) { al_edit.volume = lv_slider_get_value(al_vol); }
 static void al_try_clicked(lv_event_t *e) {
-	alarms_set_volume(lv_slider_get_value(al_vol));
-	alarms_try();
+	al_edit.volume = lv_slider_get_value(al_vol);
+	alarms_try(&al_edit); // (as it's set here, saved or not)
 }
 
 // A row of the back button at the left and a button (or two) at the right: the screen's top
@@ -7415,43 +7425,19 @@ static void build_alarms(lv_obj_t *scr) {
 	lv_obj_set_width(al_note, LV_PCT(100));
 	lv_obj_set_style_text_color(al_note, lv_color_hex(C_WARN), 0);
 	lv_obj_add_flag(al_note, LV_OBJ_FLAG_HIDDEN);
+	// the cards, full width: BACK_X in from each side, as the buttons above are, and as far below them as they're below the bar
 	al_list = lv_obj_create(page_alarms);
 	lv_obj_remove_style_all(al_list);
-	lv_obj_set_size(al_list, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(al_list, SPRITE_W - 2 * BACK_X, LV_SIZE_CONTENT);
+	lv_obj_set_style_translate_x(al_list, BACK_X - CONTENT_X, 0);
+	lv_obj_set_style_margin_top(al_list, BACK_TOP - ROW_GAP, 0);
 	lv_obj_set_flex_flow(al_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(al_list, ROW_GAP, 0);
 	lv_obj_remove_flag(al_list, LV_OBJ_FLAG_SCROLLABLE);
-	section(page_alarms, STR_ALARMS_EVERY_ALARM);
-	al_stepper_row(page_alarms, STR_ALARMS_RINGS_FOR, 0, &al_ring_val);
-	al_stepper_row(page_alarms, STR_ALARMS_SNOOZE_FOR, 1, &al_snooze_val);
-	lv_obj_t *vr = lv_obj_create(page_alarms);
-	lv_obj_remove_style_all(vr);
-	lv_obj_set_size(vr, LV_PCT(100), ROW_H);
-	lv_obj_set_flex_flow(vr, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(vr, BUTTON_GAP, 0);
-	lv_obj_remove_flag(vr, LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_t *vl = lv_label_create(vr);
-	lv_label_set_text(vl, STR_ALARMS_VOLUME);
-	lv_obj_set_style_text_color(vl, lv_color_hex(C_TEXT), 0);
-	lv_obj_set_width(vl, 140);
-	al_vol = lv_slider_create(vr);
-	lv_slider_set_range(al_vol, 1, 100); // (never silent: the lowest is the card's quietest that's heard)
-	lv_obj_set_height(al_vol, BL_SLIDER_H);
-	lv_obj_set_flex_grow(al_vol, 1);
-	lv_obj_add_event_cb(al_vol, al_vol_released, LV_EVENT_RELEASED, NULL);
-	lv_obj_add_event_cb(al_vol, al_vol_released, LV_EVENT_PRESS_LOST, NULL);
-	button(vr, STR_ALARMS_TRY, BUTTON_OTHER, al_try_clicked, NULL);
-	al_vol_note = lv_label_create(page_alarms);
-	lv_label_set_text(al_vol_note, STR_ALARMS_DIRECT_NOTE);
-	lv_label_set_long_mode(al_vol_note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(al_vol_note, LV_PCT(100));
-	lv_obj_set_style_text_font(al_vol_note, &lv_font_montserrat_16, 0);
-	lv_obj_set_style_text_color(al_vol_note, lv_color_hex(C_DIM), 0);
-	lv_obj_add_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* the alarm's page: its time, its days, Save; Delete for one already set */
+/* the alarm's page: its time, its days, how long it rings, its snooze, its volume; Save, and
+   Delete for one already set */
 
 static void al_edit_show(void) {
 	char t[8];
@@ -7475,6 +7461,14 @@ static void al_edit_show(void) {
 		al_days_words(w, sizeof w, &al_edit);
 	}
 	lv_label_set_text(al_days_text, w);
+	char t2[32];
+	al_minutes_text(t2, sizeof t2, al_edit.ring_min);
+	set_text(al_ring_val, t2);
+	al_minutes_text(t2, sizeof t2, al_edit.snooze_min);
+	set_text(al_snooze_val, t2);
+	if (!lv_obj_has_state(al_vol, LV_STATE_PRESSED)) lv_slider_set_value(al_vol, al_edit.volume, LV_ANIM_OFF);
+	show_if(al_vol, al_vol_here());
+	show_if(al_vol_note, !al_vol_here());
 }
 
 static void al_open_edit(struct alarm *a) {
@@ -7490,6 +7484,7 @@ static void al_open_edit(struct alarm *a) {
 		localtime_r(&now, &tm);
 		al_edit.hour = shell_time_known() ? (tm.tm_hour + 1) % 24 : 7;
 		snprintf(al_edit.sound, sizeof al_edit.sound, "chime");
+		alarms_defaults(&al_edit, true);
 	}
 	if (a) lv_obj_remove_flag(al_delete, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_add_flag(al_delete, LV_OBJ_FLAG_HIDDEN);
@@ -7497,6 +7492,7 @@ static void al_open_edit(struct alarm *a) {
 	else lv_obj_remove_flag(al_ampm, LV_OBJ_FLAG_HIDDEN);
 	al_edit_show();
 	show_page(page_alarm);
+	lv_obj_scroll_to_y(page_alarm, 0, LV_ANIM_OFF);
 }
 
 static void al_edit_back(lv_event_t *e) { alarms_page_open(); }
@@ -7663,6 +7659,35 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_width(al_days_text, LV_PCT(100));
 	lv_obj_set_style_text_color(al_days_text, lv_color_hex(C_DIM), 0);
 	lv_label_set_text(al_days_text, "");
+	// under its days, how long it rings and its snooze; under both, full width, its volume (the
+	// page scrolls, should there be more)
+	al_stepper_row(right, STR_ALARMS_RINGS_FOR, 0, &al_ring_val);
+	al_stepper_row(right, STR_ALARMS_SNOOZE_FOR, 1, &al_snooze_val);
+	lv_obj_t *vr = lv_obj_create(page_alarm);
+	lv_obj_remove_style_all(vr);
+	lv_obj_set_size(vr, LV_PCT(100), ROW_H);
+	lv_obj_set_flex_flow(vr, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(vr, BUTTON_GAP, 0);
+	lv_obj_remove_flag(vr, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *vl = lv_label_create(vr);
+	lv_label_set_text(vl, STR_ALARMS_VOLUME);
+	lv_obj_set_style_text_color(vl, lv_color_hex(C_TEXT), 0);
+	lv_obj_set_width(vl, 140);
+	al_vol = lv_slider_create(vr);
+	lv_slider_set_range(al_vol, 1, 100); // (never silent: the lowest is the card's quietest that's heard)
+	lv_obj_set_height(al_vol, BL_SLIDER_H);
+	lv_obj_set_flex_grow(al_vol, 1);
+	lv_obj_add_event_cb(al_vol, al_vol_changed, LV_EVENT_VALUE_CHANGED, NULL);
+	// with Direct to DAC, in the slider's place, a note that the amplifier sets it
+	al_vol_note = lv_label_create(vr);
+	lv_label_set_text(al_vol_note, STR_ALARMS_DIRECT_NOTE);
+	lv_label_set_long_mode(al_vol_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_flex_grow(al_vol_note, 1);
+	lv_obj_set_style_text_font(al_vol_note, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(al_vol_note, lv_color_hex(C_DIM), 0);
+	lv_obj_add_flag(al_vol_note, LV_OBJ_FLAG_HIDDEN);
+	button(vr, STR_ALARMS_TRY, BUTTON_OTHER, al_try_clicked, NULL);
 }
 
 /* the screen while one rings: the flip clock (screensaver.c, without its date) and over it,
@@ -7692,7 +7717,7 @@ static void al_ring_audio(void) {
 		}
 	}
 	if (!ring_vol_saved) return;
-	int want = alarms_volume();
+	int want = ring_volume;
 	audio_set_volume(aud_out, aud_mixer, want);
 	// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
 	for (int v = want + 1; audio_volume(aud_out, aud_mixer) <= 0 && v <= 100; v++) audio_set_volume(aud_out, aud_mixer, v);
@@ -7700,7 +7725,7 @@ static void al_ring_audio(void) {
 
 static void ring_snooze_clicked(lv_event_t *e) {
 	bool trial = alarms_trying();
-	int m = alarms_snooze_min();
+	int m = ring_snooze_min;
 	alarms_snooze();
 	if (trial) return;
 	time_t at = time(NULL) + m * 60;
@@ -7772,6 +7797,8 @@ void shell_alarm_ring(const struct alarm *a) {
 	ring_glance_at = lv_tick_get();
 	screensaver_alarm(true);
 	lv_label_set_text(ring_label, a->label[0] ? a->label : STR_ALARMS_ALARM);
+	ring_volume = a->volume;
+	ring_snooze_min = a->snooze_min;
 	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(ring_scr);
 	ring_up = true;

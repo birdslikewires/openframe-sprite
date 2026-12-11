@@ -3,7 +3,8 @@
 // Alarms page, and the one that shows while an alarm rings); this is what they're kept in, and
 // what decides when one rings.
 //
-// An alarm is a time of day, and the days it rings on (none: once, at that time's next turn).
+// An alarm is a time of day, and the days it rings on (none: once, at that time's next turn),
+// with how long it rings unanswered, its snooze and its volume.
 // Whether one's due is worked out once a second, as the bar's clock is drawn, from the wall
 // clock as it is then: never from a timer set hours ahead, as the clock jumps when the network
 // first sets it (OpenFrames have no clock battery), and nothing rings while the time isn't
@@ -35,7 +36,6 @@
 
 static struct alarm alarms[ALARMS_MAX];
 static int n_alarms;
-static int ring_min = RING_MIN_DEFAULT, snooze_min = SNOOZE_MIN_DEFAULT, volume = VOLUME_DEFAULT;
 static int ringing = -1;  // the alarm ringing, or -1
 static bool told;         // the shell's been told it rings (it's put up its screen)
 static bool trying;       // the Try it button's ring (alarms_try)
@@ -110,21 +110,27 @@ static uint8_t days_parse(const char *s) {
 
 static void next_write(void);
 
+// Its ringing, snooze and volume: the defaults if all (a new alarm), or where they're missing or out of range
+void alarms_defaults(struct alarm *a, bool all) {
+	if (all || a->ring_min < 1 || a->ring_min > 60) a->ring_min = RING_MIN_DEFAULT;
+	if (all || a->snooze_min < 1 || a->snooze_min > 60) a->snooze_min = SNOOZE_MIN_DEFAULT;
+	if (all || a->volume < 1 || a->volume > 100) a->volume = all || a->volume > 100 ? VOLUME_DEFAULT : 1; // (never silent)
+}
+
 void alarms_save(void) {
 	static char text[ALARMS_MAX * 220 + 600];
 	size_t n = 0;
 	n += snprintf(text + n, sizeof text - n,
 		      "# Sprite's alarms, as they're set in Alarms on the screen: change them there.\n"
-		      "ring=%d\nsnooze=%d\nvolume=%d\n"
-		      "# alarm, on or off, time, days (1 Monday to 7 Sunday, or once), sound, when it was set,\n"
-		      "# the day it last rang (or was missed), snoozed till, ringing till, name\n",
-		      ring_min, snooze_min, volume);
+		      "# alarm, on or off, time, days (1 Monday to 7 Sunday, or once), sound, rings for (minutes),\n"
+		      "# snooze (minutes), volume, when it was set, the day it last rang (or was missed),\n"
+		      "# snoozed till, ringing till, name\n");
 	for (int i = 0; i < n_alarms; i++) {
 		const struct alarm *a = &alarms[i];
 		char d[8];
-		n += snprintf(text + n, sizeof text - n, "alarm\t%s\t%02d:%02d\t%s\t%s\t%lld\t%d\t%lld\t%lld\t%s\n",
+		n += snprintf(text + n, sizeof text - n, "alarm\t%s\t%02d:%02d\t%s\t%s\t%d\t%d\t%d\t%lld\t%d\t%lld\t%lld\t%s\n",
 			      a->on ? "on" : "off", a->hour, a->min, days_text(a->days, d), a->sound[0] ? a->sound : "chime",
-			      a->since, a->done_day, a->snooze, a->ring_until, a->label);
+			      a->ring_min, a->snooze_min, a->volume, a->since, a->done_day, a->snooze, a->ring_until, a->label);
 		if (n >= sizeof text) break;
 	}
 	write_file("alarms.txt", text);
@@ -139,21 +145,18 @@ static void load(void) {
 	char l[512];
 	while (fgets(l, sizeof l, f)) {
 		l[strcspn(l, "\n")] = 0;
-		if (!strncmp(l, "ring=", 5)) { int v = atoi(l + 5); if (v >= 1 && v <= 60) ring_min = v; }
-		else if (!strncmp(l, "snooze=", 7)) { int v = atoi(l + 7); if (v >= 1 && v <= 60) snooze_min = v; }
-		else if (!strncmp(l, "volume=", 7)) { int v = atoi(l + 7); if (v >= 1 && v <= 100) volume = v; else if (!v) volume = 1; }
-		else if (!strncmp(l, "alarm\t", 6) && n_alarms < ALARMS_MAX) {
-			char *field[9] = { 0 }, *s = l + 6;
+		if (!strncmp(l, "alarm\t", 6) && n_alarms < ALARMS_MAX) {
+			char *field[12] = { 0 }, *s = l + 6;
 			int k = 0;
-			while (k < 9) {
+			while (k < 12) {
 				field[k++] = s;
-				if (k == 9) break; // (the name, last, is the rest of the line)
+				if (k == 12) break; // (the name, last, is the rest of the line)
 				char *tab = strchr(s, '\t');
 				if (!tab) break;
 				*tab = 0;
 				s = tab + 1;
 			}
-			if (k < 8) continue;
+			if (k < 11) continue;
 			struct alarm *a = &alarms[n_alarms];
 			memset(a, 0, sizeof *a);
 			int h, m;
@@ -163,11 +166,15 @@ static void load(void) {
 			a->min = m;
 			a->days = strcmp(field[2], "once") ? days_parse(field[2]) : 0;
 			snprintf(a->sound, sizeof a->sound, "%s", field[3]);
-			a->since = atoll(field[4]);
-			a->done_day = atoi(field[5]);
-			a->snooze = atoll(field[6]);
-			a->ring_until = atoll(field[7]);
-			snprintf(a->label, sizeof a->label, "%s", k == 9 ? field[8] : "");
+			a->ring_min = atoi(field[4]);
+			a->snooze_min = atoi(field[5]);
+			a->volume = atoi(field[6]);
+			alarms_defaults(a, false);
+			a->since = atoll(field[7]);
+			a->done_day = atoi(field[8]);
+			a->snooze = atoll(field[9]);
+			a->ring_until = atoll(field[10]);
+			snprintf(a->label, sizeof a->label, "%s", k == 12 ? field[11] : "");
 			n_alarms++;
 		}
 	}
@@ -220,12 +227,6 @@ void alarms_init(void) {
 }
 int alarms_count(void) { return n_alarms; }
 struct alarm *alarms_get(int i) { return i >= 0 && i < n_alarms ? &alarms[i] : NULL; }
-int alarms_ring_min(void) { return ring_min; }
-int alarms_snooze_min(void) { return snooze_min; }
-int alarms_volume(void) { return volume; }
-void alarms_set_ring_min(int m) { if (m >= 1 && m <= 60) { ring_min = m; alarms_save(); } }
-void alarms_set_snooze_min(int m) { if (m >= 1 && m <= 60) { snooze_min = m; alarms_save(); } }
-void alarms_set_volume(int v) { if (v >= 1 && v <= 100) { volume = v; alarms_save(); } }
 
 // A new alarm, or one changed or switched on: it counts from now (one for a time that's just
 // gone waits for that time's next turn), and isn't snoozed. Saved.
@@ -241,6 +242,7 @@ struct alarm *alarms_add(void) {
 	memset(a, 0, sizeof *a);
 	a->on = true;
 	snprintf(a->sound, sizeof a->sound, "chime");
+	alarms_defaults(a, true);
 	return a;
 }
 
@@ -260,7 +262,7 @@ int alarms_ringing(void) { return ringing; }
 
 static void ring(int i, bool fresh) {
 	struct alarm *a = &alarms[i];
-	if (fresh) a->ring_until = now_s() + ring_min * 60;
+	if (fresh) a->ring_until = now_s() + a->ring_min * 60;
 	a->snooze = 0;
 	ringing = i;
 	alarms_save();
@@ -291,8 +293,8 @@ void alarms_snooze(void) {
 	if (trying) { alarms_try_end(); return; }
 	if (ringing < 0) return;
 	struct alarm *a = &alarms[ringing];
-	fprintf(stderr, "sprite: alarm snoozed for %d minutes\n", snooze_min);
-	long long until = now_s() + snooze_min * 60;
+	fprintf(stderr, "sprite: alarm snoozed for %d minutes\n", a->snooze_min);
+	long long until = now_s() + a->snooze_min * 60;
 	quiet();
 	a->snooze = until; // (after quiet, which saves it: ring() clears a snooze)
 	alarms_save();
@@ -301,9 +303,12 @@ void alarms_snooze(void) {
 // A ring for the Try it button: the alarm sound and screen now, as one would ring, but for
 // nothing that's saved
 static struct alarm trial;
-void alarms_try(void) {
+void alarms_try(const struct alarm *like) {
 	if (ringing >= 0 || trying) return;
 	memset(&trial, 0, sizeof trial);
+	trial.ring_min = 1;
+	trial.snooze_min = like->snooze_min;
+	trial.volume = like->volume;
 	time_t t = time(NULL);
 	struct tm tm;
 	localtime_r(&t, &tm);
@@ -331,7 +336,7 @@ void alarms_tick(void) {
 	if (!shell_time_known()) return; // (nothing rings by a clock that's wrong)
 	if (ringing >= 0) {
 		if (now >= alarms[ringing].ring_until) {
-			fprintf(stderr, "sprite: alarm rang its %d min unanswered: stopped\n", ring_min);
+			fprintf(stderr, "sprite: alarm rang its %d min unanswered: stopped\n", alarms[ringing].ring_min);
 			quiet();
 		}
 		return;
