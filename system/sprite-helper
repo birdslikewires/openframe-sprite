@@ -194,6 +194,9 @@ app_option_args() {
 	local -A SET=()
 	M_ARGS="" M_ENV=()
 	[ -n "$M_OPTS" ] || return 0
+	# Read once any set under way has written its change (set's lock, shared): an option switched in a tile's sheet is set and its app started again by two requests at once, and the start, reading first, started the app as it was (writing /boot takes a second or so)
+	exec 9>/run/sprite-helper-settings.lock
+	flock -s 9
 	if [ -r "$SETTINGS" ]; then
 		while IFS= read -r LINE || [ -n "$LINE" ]; do
 			LINE="${LINE%"${LINE##*[![:space:]]}"}"
@@ -202,6 +205,7 @@ app_option_args() {
 			SET[${N#"app.$ID."}]="${LINE#*=}"
 		done < "$SETTINGS"
 	fi
+	exec 9>&-
 	for N in $M_OPTS; do
 		case "${M_OPT_TYPE[$N]:-switch}" in
 			text|name)
