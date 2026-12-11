@@ -125,6 +125,9 @@ static struct {
 	double app_press_y;     // where a touch given to the app began
 	bool app_press_home_x;  // ... and whether that was in the middle, under the handle
 	bool button_down;
+	bool from_screen;       // the last movement was the touchscreen's (absolute, or a touch device), not a mouse's
+	bool app_touch;         // the stroke the app has is going to it as touch (manifest: touch=yes), not as a mouse
+	double touch_dx, touch_dy; // ... and where its surface is on the screen, which the stroke's points are given relative to
 	bool trace_input;       // SPRITE_TRACE_INPUT=1: log presses given to apps
 	int trace_perf;         // SPRITE_TRACE_PERF=1: frame timings, 2: and each late frame
 	// one burst of motion: frames shown with under 200 ms between them
@@ -960,14 +963,30 @@ static void xw_ready(struct wl_listener *l, void *data) {
 
 /* ---- input: one pointer-or-touch stream, routed to the shell, an app, or the home gesture ---- */
 
-static void forward_to_app(double x, double y, uint32_t t) {
-	double sx, sy;
-	struct wlr_scene_node *node = wlr_scene_node_at(&S.apps_tree->node, x, y, &sx, &sy);
-	struct wlr_surface *surface = NULL;
+// The app's surface under a point on the screen, and the point on it
+static struct wlr_surface *app_surface_at(double x, double y, double *sx, double *sy) {
+	struct wlr_scene_node *node = wlr_scene_node_at(&S.apps_tree->node, x, y, sx, sy);
 	if (node && node->type == WLR_SCENE_NODE_BUFFER) {
 		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
-		if (ss) surface = ss->surface;
+		if (ss) return ss->surface;
 	}
+	return NULL;
+}
+
+static void app_stroke_end(uint32_t t, uint32_t button);
+
+// Whether the touch going on now goes to the app as touch: an app that asks for it (touch=yes), from the touchscreen (a mouse stays a mouse)
+static bool touch_wanted(void) { return S.fg && S.fg->touch && S.from_screen; }
+
+static void forward_to_app(double x, double y, uint32_t t) {
+	if (S.app_touch) {
+		wlr_seat_touch_notify_motion(S.seat, t, 0, x - S.touch_dx, y - S.touch_dy);
+		wlr_seat_touch_notify_frame(S.seat);
+		return;
+	}
+	if (touch_wanted() && !S.button_down) return; // (a touchscreen has no hover: nothing for a touch app between strokes)
+	double sx, sy;
+	struct wlr_surface *surface = app_surface_at(x, y, &sx, &sy);
 	if (surface) {
 		if (S.trace_input && !S.button_down)
 			wlr_log(WLR_INFO, "trace: app pointer at %.1f,%.1f (screen %.1f,%.1f)", sx, sy, x, y);
@@ -1027,7 +1046,7 @@ static void input_motion(double x, double y, uint32_t t) {
 		    edge_dist(y) - edge_dist(S.app_press_y) >= SPRITE_EDGE_SWIPE_PX) {
 			wlr_log(WLR_INFO, "home by swipe from y=%.0f", S.app_press_y);
 			// let the app see its press end before it goes to the background
-			wlr_seat_pointer_notify_button(S.seat, t, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+			app_stroke_end(t, BTN_LEFT);
 			S.gesture = G_DONE;
 			sprite_go_home();
 			return;
@@ -1038,6 +1057,34 @@ static void input_motion(double x, double y, uint32_t t) {
 		// no hover under the screensaver, or where the touch that lights the dark screen lands
 		if (S.fg && !S.covered && !S.asleep && !shell_dark()) forward_to_app(x, y, t);
 		else shell_pointer((int)x, (int)y, false);
+	}
+}
+
+// A stroke given to an app that takes touch, from the touchscreen, as touch point 0: false if its window doesn't take touch (it has no wl_touch: an X11 app, or one that never asked), when it has the stroke as a mouse instead
+static bool app_touch_down(double x, double y, uint32_t t) {
+	double sx, sy;
+	struct wlr_surface *surface = app_surface_at(x, y, &sx, &sy);
+	if (!surface) return false;
+	struct wlr_seat_client *c = wlr_seat_client_for_wl_client(S.seat, wl_resource_get_client(surface->resource));
+	if (!c || wl_list_empty(&c->touches)) return false;
+	wlr_seat_pointer_notify_clear_focus(S.seat); // (no mouse over it meanwhile: the app has a finger, not a pointer)
+	S.app_touch = true;
+	S.touch_dx = x - sx;
+	S.touch_dy = y - sy;
+	if (S.trace_input) wlr_log(WLR_INFO, "trace: app touch at %.1f,%.1f (screen %.1f,%.1f)", sx, sy, x, y);
+	wlr_seat_touch_notify_down(S.seat, surface, t, 0, sx, sy);
+	wlr_seat_touch_notify_frame(S.seat);
+	return true;
+}
+
+// The end of a stroke the app has, as it had it: the finger up, or the button let go
+static void app_stroke_end(uint32_t t, uint32_t button) {
+	if (S.app_touch) {
+		S.app_touch = false;
+		wlr_seat_touch_notify_up(S.seat, t, 0);
+		wlr_seat_touch_notify_frame(S.seat);
+	} else {
+		wlr_seat_pointer_notify_button(S.seat, t, button, WL_POINTER_BUTTON_STATE_RELEASED);
 	}
 }
 
@@ -1073,6 +1120,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		}
 		finish_release(S.release_x, S.release_y, S.release_time, S.release_button); // a new touch elsewhere
 	}
+	if (S.app_touch) app_stroke_end(t, button); // (one never ended, which a new stroke mustn't carry on)
 	S.button_down = true;
 	if (S.fg && S.pull_shown >= 0) { // the power pull-down's out over the app: all the shell's, a tap outside it puts it away
 		S.gesture = G_SHELL;
@@ -1097,6 +1145,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		if (S.trace_input) wlr_log(WLR_INFO, "trace: app press at screen %.1f,%.1f", x, y);
 		S.app_press_y = y;
 		S.app_press_home_x = middle;
+		if (touch_wanted() && app_touch_down(x, y, t)) return;
 		forward_to_app(x, y, t);
 		wlr_seat_pointer_notify_button(S.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
 		return;
@@ -1115,7 +1164,7 @@ static void finish_release(double x, double y, uint32_t t, uint32_t button) {
 	S.button_down = false;
 	enum gesture g = S.gesture;
 	S.gesture = G_NONE;
-	if (g == G_APP) wlr_seat_pointer_notify_button(S.seat, t, button, WL_POINTER_BUTTON_STATE_RELEASED);
+	if (g == G_APP) app_stroke_end(t, button);
 	else if (g == G_SHELL) shell_pointer((int)x, (int)y, false);
 }
 
@@ -1141,6 +1190,7 @@ static void input_release(double x, double y, uint32_t t, uint32_t button) {
 static void cursor_motion(struct wl_listener *l, void *data) {
 	struct wlr_pointer_motion_event *e = data;
 	wlr_cursor_move(S.cursor, &e->pointer->base, e->delta_x, e->delta_y);
+	S.from_screen = false; // a mouse
 	double x, y;
 	finger(&x, &y);
 	input_motion(x, y, e->time_msec);
@@ -1148,6 +1198,7 @@ static void cursor_motion(struct wl_listener *l, void *data) {
 static void cursor_motion_abs(struct wl_listener *l, void *data) {
 	struct wlr_pointer_motion_absolute_event *e = data;
 	wlr_cursor_warp_absolute(S.cursor, &e->pointer->base, e->x, e->y);
+	S.from_screen = true; // the OpenFrame's touchscreen, which is an absolute pointer
 	double x, y;
 	finger(&x, &y);
 	input_motion(x, y, e->time_msec);
@@ -1171,12 +1222,15 @@ static void cursor_axis(struct wl_listener *l, void *data) {
 static void cursor_frame(struct wl_listener *l, void *data) { if (S.fg) wlr_seat_pointer_notify_frame(S.seat); }
 
 // Touch devices (if a unit has a real touch controller) are folded into the same single-touch
-// stream, and reach apps as a pointer with the left button.
+// stream, as the touchscreen is, and reach apps as a pointer with the left button, or as
+// touch point 0 if they take touch (touch=yes).
+
 static int touch_id = -1;
 static void touch_down(struct wl_listener *l, void *data) {
 	struct wlr_touch_down_event *e = data;
 	if (touch_id >= 0) return;
 	touch_id = e->touch_id;
+	S.from_screen = true;
 	double x, y;
 	wlr_cursor_absolute_to_layout_coords(S.cursor, &e->touch->base, e->x, e->y, &x, &y);
 	wlr_cursor_warp_closest(S.cursor, NULL, x, y);
@@ -1201,7 +1255,7 @@ static void touch_up(struct wl_listener *l, void *data) {
 	finger(&x, &y);
 	input_release(x, y, e->time_msec, BTN_LEFT);
 }
-static void touch_frame(struct wl_listener *l, void *data) { if (S.fg) wlr_seat_pointer_notify_frame(S.seat); }
+static void touch_frame(struct wl_listener *l, void *data) { if (S.fg && !S.app_touch) wlr_seat_pointer_notify_frame(S.seat); }
 
 static void kb_key(struct wl_listener *l, void *data) {
 	struct keyboard *k = wl_container_of(l, k, key);
@@ -1245,7 +1299,7 @@ static void kb_destroy(struct wl_listener *l, void *data) {
 	wl_list_remove(&k->link);
 	free(k);
 	// The app showing keeps a keyboard's focus, from one still plugged in (wlroots leaves the seat with none when its keyboard goes, and an app opened after that had no focus: a terminal's hollow cursor)
-	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_TOUCH; // (touch for apps that take it: touch=yes)
 	if (!wl_list_empty(&S.keyboards)) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	wlr_seat_set_capabilities(S.seat, caps);
 	if (S.fg && S.fg->view && !S.covered) focus_view(S.fg->view);
@@ -1302,7 +1356,7 @@ static void new_input(struct wl_listener *l, void *data) {
 		break;
 	}
 	wlr_log(WLR_INFO, "input: %s (type %d)", dev->name, dev->type);
-	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_TOUCH; // (touch for apps that take it: touch=yes)
 	if (!wl_list_empty(&S.keyboards)) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	wlr_seat_set_capabilities(S.seat, caps);
 	// A keyboard plugged in while an app shows: it has the keyboard's focus now (it had none, with no keyboard when it opened, and a terminal says so with a hollow cursor). After the capability, so the app has a keyboard to be told on.

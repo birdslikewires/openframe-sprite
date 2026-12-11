@@ -73,6 +73,7 @@ struct sprite_app {
 	bool pending;       // waiting for Xwayland, or the helper, before it runs
 	float handle;       // home handle opacity while this app shows (manifest: handle=normal|faint|hidden)
 	bool bar;           // the status bar stays above its window (manifest: bar=yes); else full screen
+	bool touch;         // given the touchscreen as touch (wl_touch), not as a mouse (manifest: touch=yes), if its window takes touch
 	bool full;          // ... though full screen, the bar gone, while its window asks to be (a photo, say): as its last frame showed
 	bool saver;         // a screensaver (manifest: kind=screensaver): no tile, chosen in Display
 	bool saver_too;     // an app that can be the screensaver as well (manifest: screensaver=yes): a tile, and a choice in Display

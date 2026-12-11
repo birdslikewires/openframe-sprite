@@ -134,6 +134,7 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 		else if (!strcmp(k, "builtin")) { a->builtin = true; snprintf(a->exec, sizeof a->exec, "%s", v); }
 		else if (!strcmp(k, "display")) a->x11 = !strcmp(v, "x11");
 		else if (!strcmp(k, "bar")) a->bar = !strcmp(v, "yes");
+		else if (!strcmp(k, "touch")) a->touch = !strcmp(v, "yes");
 		else if (!strcmp(k, "kind")) { a->saver = !strcmp(v, "screensaver"); a->service = !strcmp(v, "service"); }
 		else if (!strcmp(k, "screensaver")) a->saver_too = !strcmp(v, "yes");
 		else if (!strcmp(k, "screensaver.args")) a->saver_told = v[0] != 0;
@@ -254,7 +255,7 @@ void apps_rescan(void) {
 			seen[i] = true;
 			// what the manifest says, leaving what's running as it is
 			bool differs = a->gone || strcmp(a->name, m.name) || strcmp(a->exec, m.exec) || strcmp(a->icon, m.icon) ||
-				a->color != m.color || a->builtin != m.builtin || a->x11 != m.x11 || a->bar != m.bar ||
+				a->color != m.color || a->builtin != m.builtin || a->x11 != m.x11 || a->bar != m.bar || a->touch != m.touch ||
 				a->saver != m.saver || a->saver_too != m.saver_too || a->saver_told != m.saver_told || a->service != m.service || a->web != m.web || a->handle != m.handle ||
 				a->n_options != m.n_options || memcmp(a->options, m.options, sizeof a->options);
 			if (!differs) continue;
@@ -266,6 +267,7 @@ void apps_rescan(void) {
 			a->builtin = m.builtin;
 			a->x11 = m.x11;
 			a->bar = m.bar;
+			a->touch = m.touch;
 			a->saver = m.saver;
 			a->saver_too = m.saver_too;
 			a->saver_told = m.saver_told;

@@ -291,6 +291,10 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
   the frame it commits at 800×480, so the bar never shows over a half-drawn screen.
 - **A manifest** gives the name (keep it short; two lines of 16 px fit about 28 characters),
   a `color=` for the icon, and an icon glyph keyword.
+- **The touchscreen is a mouse to apps,** a press, a drag and a release of the left button,
+  which suits SDL, X11 and our own. One that does more with a finger asks for touch
+  (`touch=yes`) and has it as wl_touch: foot scrolls with a drag, and selects with a touch held
+  first. A USB mouse stays a mouse, and the home swipe, the bar and the pull-down are as ever.
 - **`handle=faint` or `handle=hidden`** for apps whose content needs the bottom edge clear.
   The pill's touch zone still works.
 - **In a sandbox,** with only what `allow=` asks for (see the README). Starting one costs
