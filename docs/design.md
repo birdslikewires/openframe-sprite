@@ -32,8 +32,7 @@ couldn't redraw a page at 60 fps.
 | Apps | the whole 800×480, full screen, one at a time |
 
 **Every screen starts its content at the same point:** 36 px from the left, 20 px below the
-bar, at (36, 60). The home grid's first icon and Settings' first control both start there. The
-right margin matches, 36 px, and screens that scroll keep 20 px below their content too.
+bar, at (36, 60). The home grid's first icon starts there. The right margin matches, 36 px, and screens that scroll keep 20 px below their content too. A screen with a back button starts with the back button's row instead, 16 px below the bar (see below).
 
 ## 3. Status bar
 
@@ -195,7 +194,7 @@ the top of their tab.
 are both: it's faster and steadier, so that's where people are pointed.
 
 **Back buttons are always in one place and one size**, top left: 16 px from the left edge
-and 20 px below the bar, 176 px wide (the width of Settings' tabs) and 48 px tall (Home in
+and 16 px below the bar (so it sits evenly in the corner, as Photos' and Radio's buttons do; any button at the right of its row ends 16 px from the right edge), 176 px wide (the width of Settings' tabs) and 48 px tall (Home in
 Settings' rail, Settings on the Wi-Fi screen, and the rest), so moving between screens
 they don't jump about. Their arrow and accent colour set them apart.
 

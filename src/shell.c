@@ -47,10 +47,13 @@
 #define CONTENT_TOP 20
 #define PILL_ROOM 35 // left clear at the bottom of every screen but home, for the home pill: its touch begins 20 above SPRITE_BOTTOM_REACH, 445 down
 // Every screen's back button (Home in Settings' rail, Settings on the Wi-Fi screen, and so
-// on) is in the same place, top left: BACK_X from the left, CONTENT_TOP below the bar, and the
-// one button height and one width (that of Settings' tabs), so it doesn't jump about from
-// screen to screen.
+// on) is in the same place, top left: BACK_X from the left, BACK_TOP below the bar (the same,
+// so it sits evenly in the corner, as Photos' and Radio's buttons do), and the one button
+// height and one width (that of Settings' tabs), so it doesn't jump about from screen to
+// screen. A screen's first row starts there, whatever's beside the back button at the right
+// ending BACK_X from the right edge.
 #define BACK_X 16
+#define BACK_TOP BACK_X
 #define BACK_W (RAIL_W - 2 * BACK_X) // 176: the width of Settings' tabs
 #define NET_ICON 20                                         // the network icons in the bar
 #define GEAR_W 40                                           // the Settings gear's touch area (and each bar icon's space)
@@ -3202,7 +3205,7 @@ static lv_obj_t *list_page(lv_obj_t *scr) {
 	lv_obj_set_pos(p, 0, BAR_H);
 	lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_hor(p, CONTENT_X, 0);
-	lv_obj_set_style_pad_top(p, CONTENT_TOP, 0);
+	lv_obj_set_style_pad_top(p, BACK_TOP, 0); // (its first row: the back button's)
 	lv_obj_set_style_pad_bottom(p, PILL_ROOM, 0); // scrolled to its end, clear of the home pill
 	lv_obj_set_style_pad_row(p, ROW_GAP, 0);
 	lv_obj_set_scroll_dir(p, LV_DIR_VER);
@@ -3760,7 +3763,7 @@ static void build_entry(lv_obj_t *scr) {
 
 	// the top row: back, and what's wanted
 	lv_obj_t *back = entry_back_btn = back_button(page_entry, STR_BACK_WIFI, entry_back, NULL);
-	lv_obj_set_pos(back, BACK_X, CONTENT_TOP);
+	lv_obj_set_pos(back, BACK_X, BACK_TOP);
 	lv_obj_update_layout(back);
 	int tx = BACK_X + lv_obj_get_width(back) + BUTTON_GAP;
 	entry_title = lv_label_create(page_entry);
@@ -3770,7 +3773,7 @@ static void build_entry(lv_obj_t *scr) {
 	lv_obj_align_to(entry_title, back, LV_ALIGN_OUT_RIGHT_MID, BUTTON_GAP, 0);
 
 	// the field, the eye that shows what's typed, and the button that goes on
-	int fy = CONTENT_TOP + BUTTON_H + ROW_GAP + 4;
+	int fy = BACK_TOP + BUTTON_H + ROW_GAP + 4;
 	entry_go = button(page_entry, STR_WIFI_CONNECT, BUTTON_MAIN, entry_go_clicked, NULL);
 	lv_obj_update_layout(entry_go);
 	int gw = lv_obj_get_width(entry_go);
@@ -5257,7 +5260,7 @@ static lv_obj_t *panel_new(lv_obj_t *page) {
 	lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_left(p, CONTENT_X - 8, 0);
 	lv_obj_set_style_pad_right(p, CONTENT_X, 0);
-	lv_obj_set_style_pad_top(p, CONTENT_TOP, 0);
+	lv_obj_set_style_pad_top(p, BACK_TOP, 0); // (level with the rail's Home)
 	lv_obj_set_style_pad_bottom(p, PILL_ROOM, 0); // scrolled to its end, clear of the home pill
 	lv_obj_set_style_pad_row(p, ROW_GAP, 0);
 	lv_obj_set_scroll_dir(p, LV_DIR_VER);
@@ -7096,7 +7099,8 @@ static lv_obj_t *rail_new(lv_obj_t *page) {
 	lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
 	lv_obj_set_flex_flow(rail, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_hor(rail, RAIL_PAD, 0);
-	lv_obj_set_style_pad_ver(rail, CONTENT_TOP, 0);
+	lv_obj_set_style_pad_top(rail, BACK_TOP, 0);
+	lv_obj_set_style_pad_bottom(rail, CONTENT_TOP, 0);
 	lv_obj_set_style_pad_row(rail, 4, 0);
 	lv_obj_remove_flag(rail, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_t *home = back_button(rail, STR_BACK_HOME, back_clicked, NULL); // the tabs' width: its arrow and colour set it apart
