@@ -623,20 +623,53 @@ static int text_w(const char *txt, const lv_font_t *f) {
 	return p.x;
 }
 
+// The bar's time is a row of cells, HH:MM:SS, then am or pm in a cell as wide as the wider of
+// them: nothing moves as the time changes (the font's digits aren't all one width). Each
+// digit's cell is as wide as the 0's ink, and each colon's its own ink and
+// CLK_COLON_GAP either side; the ink's centred in its cell (the font's glyphs sit at the left
+// of their advance, so centring by that put a colon nearer the digit before it than after).
+// Only a 12-hour clock's hour, one digit or two, changes how wide it is; the date's placed for
+// the widest
+#define CLK_COLON_GAP 1
+#define CLK_DATE_GAP 16
+static lv_obj_t *clk_cell[8], *clk_ampm;
+static int clk_w[8];
+
+// The cell's character, its ink centred
+static void clk_set(int i, char c) {
+	char t[2] = { c, 0 };
+	if (!strcmp(t, lv_label_get_text(clk_cell[i]))) return;
+	lv_label_set_text(clk_cell[i], t);
+	lv_font_glyph_dsc_t g;
+	int pad = 0;
+	if (lv_font_get_glyph_dsc(&lv_font_montserrat_20, &g, (uint32_t)c, 0)) pad = (clk_w[i] - g.box_w) / 2 - g.ofs_x;
+	lv_obj_set_style_pad_left(clk_cell[i], pad, 0);
+}
+
 static void clock_layout(void) {
 	const lv_font_t *f = &lv_font_montserrat_20;
-	char widest = '0', sample[32];
-	for (char c = '0'; c <= '9'; c++) {
-		char a[2] = { c, 0 }, b[2] = { widest, 0 };
-		if (text_w(a, f) > text_w(b, f)) widest = c;
+	lv_font_glyph_dsc_t g;
+	int dw = 13, colon = 4;
+	if (lv_font_get_glyph_dsc(f, &g, '0', 0)) dw = g.box_w; // (the 4's a pixel wider, taken from its neighbours' room: as wide as that, they were spaced out)
+	if (lv_font_get_glyph_dsc(f, &g, ':', 0)) colon = g.box_w;
+	int w = 0;
+	for (int i = 0; i < 8; i++) {
+		bool is_colon = i == 2 || i == 5, on = clock_secs || i < 5;
+		int cw = clk_w[i] = is_colon ? colon + 2 * CLK_COLON_GAP : dw;
+		lv_obj_set_width(clk_cell[i], cw);
+		lv_label_set_text(clk_cell[i], ""); // (set again, its ink centred for this width)
+		clk_set(i, is_colon ? ':' : '0');
+		if (on) w += cw;
+		show_if(clk_cell[i], on);
 	}
-	snprintf(sample, sizeof sample, clock_secs ? "%c%c:%c%c:%c%c" : "%c%c:%c%c", widest, widest, widest, widest,
-		 widest, widest);
-	int w = text_w(sample, f);
-	if (!clock_24) w += text_w(" am", f) > text_w(" pm", f) ? text_w(" am", f) : text_w(" pm", f);
-	// The date where the widest time would end, so it never moves as the time does; the clock's
+	int aw = text_w("am", f) > text_w("pm", f) ? text_w("am", f) : text_w("pm", f), sp = text_w(" ", f);
+	lv_obj_set_width(clk_ampm, aw);
+	lv_obj_set_style_margin_left(clk_ampm, sp, 0);
+	show_if(clk_ampm, !clock_24);
+	if (!clock_24) w += sp + aw;
+	// The date where the widest time ends, so it never moves as the time does; the clock's
 	// touch target fits the time as it is, its pressed light centred on it
-	lv_obj_align(bar_date, LV_ALIGN_LEFT_MID, CLOCK_PAD + w + 10, 0);
+	lv_obj_align(bar_date, LV_ALIGN_LEFT_MID, CLOCK_PAD + w + CLK_DATE_GAP, 0);
 }
 
 static void updating_check(void);
@@ -661,11 +694,17 @@ static void update_clock(lv_timer_t *t) {
 	struct tm tm;
 	localtime_r(&ts.tv_sec, &tm);
 	char s[32];
-	// Till the time's known: zeros, dimmed, and no date
+	// Till the time's known: zeros, dimmed, no am or pm, and no date
 	bool known = shell_time_known();
-	if (known) strftime(s, sizeof s, clock_24 ? (clock_secs ? "%H:%M:%S" : "%H:%M") : (clock_secs ? "%-I:%M:%S %P" : "%-I:%M %P"), &tm);
-	else snprintf(s, sizeof s, clock_secs ? "00:00:00" : "00:00");
-	if (strcmp(s, lv_label_get_text(bar_clock))) lv_label_set_text(bar_clock, s);
+	if (known) strftime(s, sizeof s, clock_24 ? "%H:%M:%S" : "%I:%M:%S", &tm);
+	else snprintf(s, sizeof s, "00:00:00");
+	for (int i = 0; i < 8; i++) clk_set(i, s[i]);
+	show_if(clk_cell[0], !(known && !clock_24 && s[0] == '0')); // (a 12-hour clock's 9, not 09)
+	if (!clock_24) {
+		strftime(s, sizeof s, "%P", &tm);
+		if (!known) s[0] = 0;
+		if (strcmp(s, lv_label_get_text(clk_ampm))) lv_label_set_text(clk_ampm, s);
+	}
 	lv_obj_set_style_text_color(bar_clock, lv_color_hex(known ? C_TEXT : C_DIM), 0);
 	if (known) strftime(s, sizeof s, "%a %e %b", &tm);
 	else s[0] = 0;
@@ -1061,12 +1100,21 @@ static void build_bar(lv_obj_t *scr) {
 	rounded(cbox);
 	lv_obj_add_event_cb(cbox, clock_clicked, LV_EVENT_CLICKED, NULL);
 	lv_obj_align(cbox, LV_ALIGN_LEFT_MID, 0, 0);
-	bar_clock = lv_label_create(cbox);
+	bar_clock = lv_obj_create(cbox); // (its cells: see clock_layout)
+	lv_obj_remove_style_all(bar_clock);
+	lv_obj_set_size(bar_clock, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(bar_clock, LV_FLEX_FLOW_ROW);
+	lv_obj_remove_flag(bar_clock, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_align(bar_clock, LV_ALIGN_LEFT_MID, 0, 0);
 	lv_obj_set_style_text_font(bar_clock, &lv_font_montserrat_20, 0);
 	lv_obj_set_style_text_color(bar_clock, lv_color_hex(C_TEXT), 0);
-	lv_label_set_long_mode(bar_clock, LV_LABEL_LONG_CLIP);
-	lv_label_set_text(bar_clock, "");
+	for (int i = 0; i < 9; i++) {
+		lv_obj_t *l = lv_label_create(bar_clock);
+		lv_label_set_text(l, "");
+		lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
+		if (i < 8) clk_cell[i] = l;
+		else clk_ampm = l;
+	}
 	bar_date = lv_label_create(left);
 	lv_obj_set_style_text_font(bar_date, &lv_font_montserrat_14, 0);
 	lv_obj_set_style_text_color(bar_date, lv_color_hex(C_DIM), 0);
