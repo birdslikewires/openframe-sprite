@@ -141,7 +141,7 @@ static void load(void) {
 		l[strcspn(l, "\n")] = 0;
 		if (!strncmp(l, "ring=", 5)) { int v = atoi(l + 5); if (v >= 1 && v <= 60) ring_min = v; }
 		else if (!strncmp(l, "snooze=", 7)) { int v = atoi(l + 7); if (v >= 1 && v <= 60) snooze_min = v; }
-		else if (!strncmp(l, "volume=", 7)) { int v = atoi(l + 7); if (v >= 0 && v <= 100) volume = v; }
+		else if (!strncmp(l, "volume=", 7)) { int v = atoi(l + 7); if (v >= 1 && v <= 100) volume = v; else if (!v) volume = 1; }
 		else if (!strncmp(l, "alarm\t", 6) && n_alarms < ALARMS_MAX) {
 			char *field[9] = { 0 }, *s = l + 6;
 			int k = 0;
@@ -225,7 +225,7 @@ int alarms_snooze_min(void) { return snooze_min; }
 int alarms_volume(void) { return volume; }
 void alarms_set_ring_min(int m) { if (m >= 1 && m <= 60) { ring_min = m; alarms_save(); } }
 void alarms_set_snooze_min(int m) { if (m >= 1 && m <= 60) { snooze_min = m; alarms_save(); } }
-void alarms_set_volume(int v) { if (v >= 0 && v <= 100) { volume = v; alarms_save(); } }
+void alarms_set_volume(int v) { if (v >= 1 && v <= 100) { volume = v; alarms_save(); } }
 
 // A new alarm, or one changed or switched on: it counts from now (one for a time that's just
 // gone waits for that time's next turn), and isn't snoozed. Saved.

@@ -7378,7 +7378,7 @@ static void build_alarms(lv_obj_t *scr) {
 	lv_obj_set_style_text_color(vl, lv_color_hex(C_TEXT), 0);
 	lv_obj_set_width(vl, 140);
 	al_vol = lv_slider_create(vr);
-	lv_slider_set_range(al_vol, 0, 100);
+	lv_slider_set_range(al_vol, 1, 100); // (never silent: the lowest is the card's quietest that's heard)
 	lv_obj_set_height(al_vol, BL_SLIDER_H);
 	lv_obj_set_flex_grow(al_vol, 1);
 	lv_obj_add_event_cb(al_vol, al_vol_released, LV_EVENT_RELEASED, NULL);
@@ -7649,7 +7649,11 @@ static void al_ring_audio(void) {
 			fclose(f);
 		}
 	}
-	if (ring_vol_saved) audio_set_volume(aud_out, aud_mixer, alarms_volume());
+	if (!ring_vol_saved) return;
+	int want = alarms_volume();
+	audio_set_volume(aud_out, aud_mixer, want);
+	// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
+	for (int v = want + 1; audio_volume(aud_out, aud_mixer) <= 0 && v <= 100; v++) audio_set_volume(aud_out, aud_mixer, v);
 }
 
 static void ring_snooze_clicked(lv_event_t *e) {
