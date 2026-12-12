@@ -7343,6 +7343,7 @@ static void al_list_show(void) {
 		lv_label_set_text(l, STR_ALARMS_NONE);
 		lv_obj_set_style_text_color(l, lv_color_hex(C_DIM), 0);
 		lv_obj_set_style_pad_ver(l, 12, 0);
+		lv_obj_set_style_pad_left(l, AL_CARD_PAD, 0); // (in as far as a card's words would be)
 	}
 	for (int i = 0; i < alarms_count(); i++) al_card(alarms_get(i));
 }
