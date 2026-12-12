@@ -7169,7 +7169,7 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_DAY_W BUTTON_H // a day's button on the alarm's page, square: as its - and + are
 #define AL_RIGHT_GAP 12   // between the rows of the alarm's page's right column
 #define AL_SIDE_IN 24     // the time and that column, in from the page's sides by this
-#define AL_VOLUME_GAP 16  // more, over the alarm's volume
+#define AL_VOLUME_GAP 24  // more, over the alarm's volume
 #define AL_DIGIT_W 104    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
 #define AL_RING_BTN_W 314
