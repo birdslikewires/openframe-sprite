@@ -21,6 +21,7 @@
 // OpenFrame for an update just before an alarm, or while one rings.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,10 @@ static int ringing = -1;  // the alarm ringing, or -1
 static bool told;         // the shell's been told it rings (it's put up its screen)
 static bool trying;       // the Try it button's ring (alarms_try)
 static bool loaded;
+static bool load_failed;  // alarms.txt was there but couldn't be read: kept aside before it's written over
+static bool time_known;   // as at the last tick
+static long long resumed_at; // a ring carried on as Sprite started, at this time (see ring)
+static unsigned version;  // counts changes, for the Alarms page (alarms_version)
 
 static const char *path(const char *name) {
 	static char p[2][256];
@@ -51,20 +56,28 @@ static const char *path(const char *name) {
 	return p[k];
 }
 
-// Written whole, synced, then renamed over the old one
-static void write_file(const char *name, const char *text) {
+// Written whole, synced, then renamed over the old one, and that synced: false (and the old
+// one left as it was) if any of it failed, a full disk say
+static bool write_file(const char *name, const char *text) {
 	char dir[256], tmp[300];
 	const char *p = path(name);
 	snprintf(dir, sizeof dir, "%s", p);
 	for (char *s = dir + 1; (s = strchr(s, '/')); *s++ = '/') { *s = 0; mkdir(dir, 0755); }
 	snprintf(tmp, sizeof tmp, "%s.new", p);
 	FILE *f = fopen(tmp, "w");
-	if (!f) { fprintf(stderr, "sprite: can't write %s: %s\n", tmp, strerror(errno)); return; }
-	fputs(text, f);
-	fflush(f);
-	fsync(fileno(f));
-	fclose(f);
-	if (rename(tmp, p) != 0) fprintf(stderr, "sprite: can't replace %s: %s\n", p, strerror(errno));
+	if (!f) { fprintf(stderr, "sprite: can't write %s: %s\n", tmp, strerror(errno)); return false; }
+	bool ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	ok = fclose(f) == 0 && ok;
+	if (!ok || rename(tmp, p) != 0) {
+		fprintf(stderr, "sprite: can't write %s: %s\n", p, strerror(errno));
+		unlink(tmp);
+		return false;
+	}
+	char *slash = strrchr(dir, '/');
+	if (slash) *slash = 0;
+	int d = open(dir, O_RDONLY | O_DIRECTORY);
+	if (d >= 0) { fsync(d); close(d); }
+	return true;
 }
 
 static long long now_s(void) { return (long long)time(NULL); }
@@ -75,7 +88,8 @@ static int weekday(const struct tm *t) { return (t->tm_wday + 6) % 7; }
 
 // When alarm a would ring on the day d days from today (0 today, -1 yesterday), or 0 if it
 // doesn't ring that day; *day gets that day's number. The time is the local time on that day
-// (a clock change's missing hour gives the time after it; its repeated one, the first)
+// (a clock change's missing hour gives the time an hour on, 01:30 as 02:30; its repeated one,
+// the second, as glibc has it: either way it rings once that day)
 static long long occurrence(const struct alarm *a, long long now, int d, int *day) {
 	time_t t = (time_t)now;
 	struct tm tm;
@@ -117,7 +131,10 @@ void alarms_defaults(struct alarm *a, bool all) {
 	if (all || a->volume < 1 || a->volume > 100) a->volume = all || a->volume > 100 ? VOLUME_DEFAULT : 1; // (never silent)
 }
 
-void alarms_save(void) {
+static bool forgotten;    // the OpenFrame's being erased: nothing's written again (alarms_forget)
+
+bool alarms_save(void) {
+	if (forgotten) return true;
 	static char text[ALARMS_MAX * 220 + 600];
 	size_t n = 0;
 	n += snprintf(text + n, sizeof text - n,
@@ -133,15 +150,34 @@ void alarms_save(void) {
 			      a->ring_min, a->snooze_min, a->volume, a->since, a->done_day, a->snooze, a->ring_until, a->label);
 		if (n >= sizeof text) break;
 	}
-	write_file("alarms.txt", text);
+	version++;
+	// (one that couldn't be read, kept, rather than written over with what little's known)
+	if (load_failed) {
+		char aside[300];
+		snprintf(aside, sizeof aside, "%s.unreadable", path("alarms.txt"));
+		if (rename(path("alarms.txt"), aside) == 0) fprintf(stderr, "sprite: alarms.txt couldn't be read: kept as alarms.txt.unreadable\n");
+		load_failed = false;
+	}
+	bool ok = n < sizeof text && write_file("alarms.txt", text);
 	next_write();
+	return ok;
 }
 
 static void load(void) {
 	loaded = true;
 	n_alarms = 0;
 	FILE *f = fopen(path("alarms.txt"), "r");
-	if (!f) return;
+	if (!f) {
+		if (errno != ENOENT) {
+			fprintf(stderr, "sprite: can't read alarms.txt: %s\n", strerror(errno));
+			load_failed = true;
+		}
+		return;
+	}
+	// a ring carried on as Sprite started, and Sprite stopped again before it had been going a
+	// while (it crashed, putting it up?): not again, so it can't keep Sprite from starting
+	bool crashed = access(path("alarm-resuming"), F_OK) == 0;
+	unlink(path("alarm-resuming"));
 	char l[512];
 	while (fgets(l, sizeof l, f)) {
 		l[strcspn(l, "\n")] = 0;
@@ -156,11 +192,13 @@ static void load(void) {
 				*tab = 0;
 				s = tab + 1;
 			}
-			if (k < 11) continue;
 			struct alarm *a = &alarms[n_alarms];
 			memset(a, 0, sizeof *a);
 			int h, m;
-			if (sscanf(field[1], "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) continue;
+			if (k < 11 || sscanf(field[1], "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) {
+				fprintf(stderr, "sprite: alarms.txt: a line that isn't an alarm left out\n");
+				continue;
+			}
 			a->on = !strcmp(field[0], "on");
 			a->hour = h;
 			a->min = m;
@@ -175,10 +213,15 @@ static void load(void) {
 			a->snooze = atoll(field[9]);
 			a->ring_until = atoll(field[10]);
 			snprintf(a->label, sizeof a->label, "%s", k == 12 ? field[11] : "");
+			if (crashed && a->ring_until) {
+				fprintf(stderr, "sprite: alarm %02d:%02d: Sprite stopped as it rang on: not rung again\n", a->hour, a->min);
+				a->ring_until = 0;
+			}
 			n_alarms++;
 		}
 	}
 	fclose(f);
+	if (crashed) alarms_save();
 }
 
 /* ---- what's next ---- */
@@ -229,12 +272,15 @@ int alarms_count(void) { return n_alarms; }
 struct alarm *alarms_get(int i) { return i >= 0 && i < n_alarms ? &alarms[i] : NULL; }
 
 // A new alarm, or one changed or switched on: it counts from now (one for a time that's just
-// gone waits for that time's next turn), and isn't snoozed. Saved.
-void alarms_changed(struct alarm *a) {
-	a->since = now_s();
+// gone waits for that time's next turn), and isn't snoozed. Saved. While the time isn't known,
+// from when it is (since -1): by a clock that's behind, the turns it has between now and then
+// would count as missed, and a once alarm switch itself off.
+bool alarms_changed(struct alarm *a) {
+	a->since = shell_time_known() ? now_s() : -1;
 	a->snooze = 0;
-	alarms_save();
+	return alarms_save();
 }
+unsigned alarms_version(void) { return version; }
 
 struct alarm *alarms_add(void) {
 	if (n_alarms >= ALARMS_MAX) return NULL;
@@ -246,14 +292,14 @@ struct alarm *alarms_add(void) {
 	return a;
 }
 
-void alarms_remove(struct alarm *a) {
+bool alarms_remove(struct alarm *a) {
 	int i = (int)(a - alarms);
-	if (i < 0 || i >= n_alarms) return;
+	if (i < 0 || i >= n_alarms) return true;
 	if (ringing == i) alarms_stop();
 	memmove(&alarms[i], &alarms[i + 1], (n_alarms - i - 1) * sizeof *a);
 	n_alarms--;
 	if (ringing > i) ringing--;
-	alarms_save();
+	return alarms_save();
 }
 
 /* ---- ringing ---- */
@@ -266,6 +312,10 @@ static void ring(int i, bool fresh) {
 	a->snooze = 0;
 	ringing = i;
 	alarms_save();
+	if (!fresh) { // (marked till it's been going a while: see load)
+		write_file("alarm-resuming", "");
+		resumed_at = now_s();
+	}
 	fprintf(stderr, "sprite: alarm %02d:%02d %s\n", a->hour, a->min, fresh ? "rings" : "rings on (still ringing as Sprite started)");
 	told = true;
 	shell_alarm_ring(a);
@@ -303,6 +353,12 @@ void alarms_snooze(void) {
 // A ring for the Try it button: the alarm sound and screen now, as one would ring, but for
 // nothing that's saved
 static struct alarm trial;
+static double trial_end;
+static double mono_s(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
 void alarms_try(const struct alarm *like) {
 	if (ringing >= 0 || trying) return;
 	memset(&trial, 0, sizeof trial);
@@ -314,8 +370,8 @@ void alarms_try(const struct alarm *like) {
 	localtime_r(&t, &tm);
 	trial.hour = tm.tm_hour;
 	trial.min = tm.tm_min;
-	snprintf(trial.sound, sizeof trial.sound, "chime");
-	trial.ring_until = now_s() + 60;
+	snprintf(trial.sound, sizeof trial.sound, "%s", like->sound[0] ? like->sound : "chime");
+	trial_end = mono_s() + 60; // (by a clock that doesn't jump: the time's often set as it's tried)
 	trying = true;
 	fprintf(stderr, "sprite: alarm tried (Try it)\n");
 	shell_alarm_ring(&trial);
@@ -328,25 +384,43 @@ void alarms_try_end(void) {
 	shell_alarm_quiet();
 }
 
+// Another comes due as one rings: it rings now, in the first one's place (its time, its volume)
+static void take_over(int i) {
+	if (ringing >= 0) {
+		alarms[ringing].ring_until = 0;
+		fprintf(stderr, "sprite: alarm %02d:%02d comes due as another rings: rings in its place\n", alarms[i].hour, alarms[i].min);
+	}
+	ringing = -1;
+	ring(i, true);
+}
+
 // Once a second (as the bar's clock is drawn)
 void alarms_tick(void) {
 	if (!loaded) load();
 	long long now = now_s();
-	if (trying && now >= trial.ring_until) alarms_try_end();
+	if (trying && mono_s() >= trial_end) alarms_try_end();
 	if (!shell_time_known()) return; // (nothing rings by a clock that's wrong)
-	if (ringing >= 0) {
-		if (now >= alarms[ringing].ring_until) {
-			fprintf(stderr, "sprite: alarm rang its %d min unanswered: stopped\n", alarms[ringing].ring_min);
-			quiet();
-		}
-		return;
+	if (!time_known) { // the time's just become known: alarms set before count from now, and of-update's told when the next is
+		time_known = true;
+		for (int i = 0; i < n_alarms; i++)
+			if (alarms[i].since < 0) alarms[i].since = now;
+		alarms_save();
+	}
+	if (resumed_at && now - resumed_at > 20) { // (rung on long enough: Sprite's all right with it)
+		unlink(path("alarm-resuming"));
+		resumed_at = 0;
+	}
+	if (ringing >= 0 && now >= alarms[ringing].ring_until) {
+		fprintf(stderr, "sprite: alarm rang its %d min unanswered: stopped\n", alarms[ringing].ring_min);
+		quiet();
 	}
 	if (trying) return;
 	for (int i = 0; i < n_alarms; i++) {
 		struct alarm *a = &alarms[i];
+		if (i == ringing) continue;
 		// still ringing when Sprite last stopped (restarted, or the power cut): it rings on
 		if (a->ring_until) {
-			if (now < a->ring_until && now >= a->ring_until - 60LL * 60) { ring(i, false); return; }
+			if (ringing < 0 && now < a->ring_until && now >= a->ring_until - 60LL * 60) { ring(i, false); return; }
 			a->ring_until = 0;
 			alarms_save();
 		}
@@ -354,12 +428,12 @@ void alarms_tick(void) {
 		if (a->snooze && now >= a->snooze) {
 			bool late = now - a->snooze > ALARM_LATE_S;
 			a->snooze = 0;
-			if (!late) { ring(i, true); return; }
+			if (!late) { take_over(i); return; }
 			alarms_save();
 		}
 		if (!a->on) continue;
 		// its time today, or yesterday's (a little before midnight, missed till after it)
-		for (int d = -1; d <= 0; d++) {
+		for (int d = -1; d <= 0 && a->on; d++) {
 			int day;
 			long long t = occurrence(a, now, d, &day);
 			if (!t || t > now || t <= a->since || day <= a->done_day) continue;
@@ -370,8 +444,17 @@ void alarms_tick(void) {
 				alarms_save();
 				continue;
 			}
-			ring(i, true);
+			take_over(i);
 			return;
 		}
 	}
+}
+
+// The OpenFrame's being erased (of-reset deletes the files): none rings, and none's written back
+void alarms_forget(void) {
+	if (trying) alarms_try_end();
+	quiet();
+	n_alarms = 0;
+	forgotten = true;
+	version++;
 }

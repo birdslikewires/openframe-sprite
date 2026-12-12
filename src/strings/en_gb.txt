@@ -967,6 +967,10 @@ alarms.once_at = Once, at the next %s
 # The button that deletes an alarm, and the question it asks first
 alarms.delete = Delete
 alarms.delete_ask = Delete this alarm?
+# a toast, Back from an alarm's page that was changed and not saved
+alarms.not_saved = Not saved
+# a toast, if an alarm couldn't be written down (the storage full, say)
+alarms.save_failed = We couldn't save that. The alarm may not ring as set.
 # As an alarm's saved: when it rings (%s is the time, then for the last, the day)
 alarms.rings_today = Rings at %s today
 alarms.rings_tomorrow = Rings at %s tomorrow

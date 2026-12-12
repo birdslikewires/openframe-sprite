@@ -1802,6 +1802,7 @@ static int on_screen_shot(int sig, void *data) {
 
 static int on_terminate(int sig, void *data) {
 	wlr_log(WLR_INFO, "signal %d: stopping", sig);
+	shell_clock_stamp(); // (the time as it stops: right after a restart, see shell.c)
 	wl_display_terminate(S.display);
 	return 0;
 }

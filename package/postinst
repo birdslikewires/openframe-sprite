@@ -86,18 +86,30 @@ case "$1" in
 			if [ -n "${FIRST:-}" ]; then
 				systemctl start sprite.service 2>/dev/null || true
 			elif systemctl is-active --quiet sprite.service; then
-				# Not while an alarm rings (Alarms says till when, in alarm-next): once it's
-				# stopped, or has rung its time out (half an hour at most)
-				for _ in $(seq 360); do
+				# Not while an alarm rings, or in the two minutes before one's due (Alarms says
+				# when, in alarm-next): once it's stopped, or has rung its time out (an hour at
+				# most), or rung. Asked again after the notice below, as one may have come due.
+				alarm_near() {
+					local now ring_end next
+					now=$(date +%s)
 					ring_end=$(sed -n 's/^ringing=\([0-9]*\)$/\1/p' /var/lib/sprite/alarm-next 2>/dev/null || true)
-					[ "${ring_end:-0}" -gt "$(date +%s)" ] || break
+					next=$(sed -n 's/^next=\([0-9]*\)$/\1/p' /var/lib/sprite/alarm-next 2>/dev/null || true)
+					[ "${ring_end:-0}" -gt "$now" ] && return 0
+					[ "${next:-0}" -gt "$now" ] && [ "${next:-0}" -le $((now + 120)) ] && return 0
+					return 1
+				}
+				for _ in $(seq 2); do
+					for _ in $(seq 800); do
+						alarm_near || break
+						sleep 5
+					done
+					# Sprite first says it's been updated and is about to restart (it looks for
+					# this every second), so it doesn't just vanish in front of someone.
+					dpkg-query -W -f='${Version}\n' openframe-sprite > /run/sprite-updating 2>/dev/null || true
 					sleep 5
+					rm -f /run/sprite-updating
+					alarm_near || break
 				done
-				# Sprite first says it's been updated and is about to restart (it looks for this
-				# every second), so it doesn't just vanish in front of someone.
-				dpkg-query -W -f='${Version}\n' openframe-sprite > /run/sprite-updating 2>/dev/null || true
-				sleep 5
-				rm -f /run/sprite-updating
 				systemctl restart sprite.service 2>/dev/null || true
 			fi
 		fi

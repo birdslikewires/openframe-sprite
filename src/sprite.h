@@ -209,10 +209,12 @@ void alarms_init(void);                       // read alarms.txt (once)
 int alarms_count(void);
 struct alarm *alarms_get(int i);
 struct alarm *alarms_add(void);               // a new one (switched on, at 00:00, once): set it, then alarms_changed
-void alarms_changed(struct alarm *a);         // set, switched on or off, or changed: it counts from now; saved
-void alarms_remove(struct alarm *a);
+bool alarms_changed(struct alarm *a);         // set, switched on or off, or changed: it counts from now; saved
+bool alarms_remove(struct alarm *a);
+void alarms_forget(void);                     // the OpenFrame's being erased: none from now on, and nothing written
 void alarms_defaults(struct alarm *a, bool all); // ringing, snooze and volume: the defaults (all), or where they're out of range
-void alarms_save(void);
+bool alarms_save(void);                       // false if it couldn't be written (and the file's as it was)
+unsigned alarms_version(void);                // changes with every change to them (one switching itself off, say)
 long long alarms_when(const struct alarm *a); // when it rings next (0: it won't)
 long long alarms_next(int *which);            // when the next alarm rings (0: none), and which
 void alarms_tick(void);                       // once a second: one due rings (shell_alarm_ring)
@@ -222,13 +224,17 @@ void alarms_snooze(void);                     // Snooze: quiet, and rings again 
 void alarms_try(const struct alarm *like);    // the Try it button: an alarm's sound (at like's volume) and screen, now, for a minute at most
 bool alarms_trying(void);
 void shell_alarm_ring(const struct alarm *a); // shell.c: the alarm's screen, its sound, the screen lit
-void shell_alarm_quiet(void);                 // and gone
+void shell_alarm_quiet(void);
+void shell_clock_stamp(void);                 // shell.c: the time as Sprite stops, so it's trusted after a restart                 // and gone
 // audio.c: the alarm's sound, made here, over and over till it's stopped, rising from quiet
-// to full over its first half minute; into ALSA's default, or the card named if that won't
-// open (a DAC taken by something else, direct)
-void audio_alarm_start(const char *fallback_card);
+// to full over its first half minute; into ALSA's default and, while that's a USB DAC, the
+// OpenFrame's own card as well (extra_card; NULL for none). An output that won't play is
+// tried again each second.
+void audio_alarm_start(const char *extra_card);
+void audio_alarm_extra(const char *card);     // the OpenFrame's own card as well, from now (NULL: not)
 void audio_alarm_stop(void);
-int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 it couldn't play anywhere
+int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 nothing will play it (still tried)
+bool audio_alarm_started(void);               // an output's running (its silence first: the volume can go up now)
 // screensaver.c: Sprite's own screensaver, the split-flap clock
 void screensaver_build(void);
 void screensaver_start(void);

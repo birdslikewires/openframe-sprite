@@ -8,6 +8,7 @@
 // how loud it sounds for a control with a wide dB range, rather than its raw steps, so the
 // middle of the slider is half as loud rather than nearly silent.
 #include <alsa/asoundlib.h>
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "sprite.h"
 
@@ -213,7 +215,9 @@ static void *ts_play(void *arg) {
 		buf[2 * f + 1] = (int16_t)lrint(r * g);
 	}
 	snd_pcm_t *pcm;
-	if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) { free(buf); ts_state = -1; return NULL; }
+	// (opened without waiting: a DAC that's direct, and taken, would hold it here till it's let go)
+	if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0) { free(buf); ts_state = -1; return NULL; }
+	snd_pcm_nonblock(pcm, 0);
 	if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2, TS_RATE, 1, 400000) < 0) {
 		snd_pcm_close(pcm);
 		free(buf);
@@ -269,27 +273,49 @@ void audio_test_seen(void) { int f = -1; atomic_compare_exchange_strong(&ts_stat
 //
 // The test sound's bell, struck high and low by turns, in both ears. It starts at a fifth of
 // its full level and rises to it over its first half minute, so it wakes rather than startles,
-// but doesn't stay quiet. Made once (a phrase), then played over and over a tenth of a second
-// at a time, each tenth at its level, so it stops within one when it's asked to. Into ALSA's
-// default, as everything else plays; if that won't open (a DAC that's direct, and taken by
-// something else) or fails (a DAC pulled out as it rings), the OpenFrame's own card instead.
+// but doesn't stay quiet. Each output starts with a moment of silence (AL_LEAD), so whatever a
+// card does as it starts, and the volume the shell raises once it has (audio_alarm_started),
+// is over before the first strike.
+//
+// It plays on ALSA's default (where the OpenFrame's sound goes) and, when that's a USB DAC, on
+// the OpenFrame's own card as well (audio_alarm_extra): a DAC can't say whether the amplifier
+// behind it is on. Each output's its own: one that won't open (a DAC that's direct, and taken
+// by something else) or that fails or stalls (pulled out as it rings) is tried again every
+// second, and the other plays on. Nothing here waits on a card: everything's opened and
+// written without blocking, a little at a time, so a stop is always prompt and the shell's
+// thread is never held up.
 #define AL_PHRASE 1.6   // seconds
-#define AL_CHUNK 4410   // frames: a tenth of a second
+#define AL_LEAD 0.35    // seconds of silence first
+#define AL_TAIL 0.08    // the phrase's last this, faded to nothing: no click as it goes round
+#define AL_STEP_US 20000
 #define AL_RISE 30.0    // seconds to full level
 #define AL_FROM 0.2     // the level it starts at
-static atomic_int al_state;  // 0 not playing, 1 playing, -1 couldn't
+#define AL_RETRY 1.0    // seconds between tries at an output that won't play
+#define AL_STALL 2.0    // seconds of an output taking nothing: stalled, so it's opened again
+enum { AL_MAIN, AL_EXTRA, AL_SLOTS };
+static atomic_int al_state;      // 0 not playing, 1 playing (or about to), -1 nothing will play
+static atomic_bool al_started;   // an output's actually running
 static atomic_bool al_stop;
 static pthread_t al_thread;
-static bool al_running;      // al_thread is there to be joined
-static char al_fallback[40];
+static bool al_running;          // al_thread is there to be joined
+static pthread_mutex_t al_lock = PTHREAD_MUTEX_INITIALIZER;
+static char al_extra[40];        // the OpenFrame's own card, while the sound goes elsewhere (under al_lock)
 
 static const struct ts_note al_notes[] = {
 	{ 0.00, 1318.51, 0.28, 0 }, { 0.17, 1046.50, 0.28, 0 }, { 0.34, 1318.51, 0.28, 0 }, { 0.51, 1046.50, 0.40, 0 }, // E6 C6 E6 C6
 };
 
+struct al_slot {
+	char dev[64];
+	snd_pcm_t *pcm;
+	long pos, frames;       // where it is in the phrase; frames written since it opened
+	double retry_at, last_taken;
+	bool failed_said;
+};
+
 static snd_pcm_t *al_open(const char *dev) {
 	snd_pcm_t *pcm;
-	if (snd_pcm_open(&pcm, dev, SND_PCM_STREAM_PLAYBACK, 0) < 0) return NULL;
+	if (snd_pcm_open(&pcm, dev, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0) return NULL;
 	if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2, TS_RATE, 1, 200000) < 0) {
 		snd_pcm_close(pcm);
 		return NULL;
@@ -297,83 +323,141 @@ static snd_pcm_t *al_open(const char *dev) {
 	return pcm;
 }
 
+static void al_close(struct al_slot *s, double retry_at) {
+	if (s->pcm) {
+		snd_pcm_drop(s->pcm);
+		snd_pcm_close(s->pcm);
+	}
+	s->pcm = NULL;
+	s->retry_at = retry_at;
+}
+
+// As much as it'll take, now
+static bool al_feed(struct al_slot *s, const double *phrase, long total, int16_t *buf, double now, double level) {
+	snd_pcm_sframes_t avail = snd_pcm_avail_update(s->pcm);
+	if (avail < 0) {
+		if (snd_pcm_recover(s->pcm, (int)avail, 1) < 0) return false;
+		avail = snd_pcm_avail_update(s->pcm);
+		if (avail < 0) return false;
+	}
+	snd_pcm_state_t st = snd_pcm_state(s->pcm);
+	if (avail > 0 || st != SND_PCM_STATE_RUNNING) s->last_taken = now;
+	else if (now - s->last_taken > AL_STALL) return false;
+	if (st == SND_PCM_STATE_RUNNING) al_started = true;
+	long lead = lrint(AL_LEAD * TS_RATE), tail = lrint(AL_TAIL * TS_RATE);
+	while (avail > 0) {
+		long n = avail < 2205 ? avail : 2205;
+		for (long f = 0; f < n; f++, s->frames++) {
+			double v = 0;
+			if (s->frames >= lead) {
+				v = phrase[s->pos] * 0.3 * 32767 * level;
+				if (s->pos >= total - tail) v *= 0.5 + 0.5 * cos(M_PI * (s->pos - (total - tail)) / tail);
+				if (v > 32767) v = 32767;
+				if (v < -32767) v = -32767;
+				if (++s->pos == total) s->pos = 0;
+			}
+			buf[2 * f] = buf[2 * f + 1] = (int16_t)lrint(v);
+		}
+		snd_pcm_sframes_t w = snd_pcm_writei(s->pcm, buf, n);
+		if (w == -EAGAIN) w = 0;
+		if (w < 0 && (w = snd_pcm_recover(s->pcm, (int)w, 1)) < 0) return false;
+		if (w < n) { // (what it didn't take, it's given again next time)
+			s->frames -= n - w;
+			s->pos = s->frames < lead ? 0 : (s->frames - lead) % total;
+			break;
+		}
+		avail -= w;
+	}
+	return true;
+}
+
 static void *al_play(void *arg) {
 	long total = lrint(AL_PHRASE * TS_RATE);
 	double *phrase = calloc(total, sizeof *phrase);
-	int16_t *buf = malloc(AL_CHUNK * 2 * sizeof *buf);
+	int16_t *buf = malloc(2205 * 2 * sizeof *buf);
 	if (!phrase || !buf) { free(phrase); free(buf); al_state = -1; return NULL; }
 	enum { N = sizeof al_notes / sizeof al_notes[0] };
 	struct ts_osc osc[N];
 	for (int k = 0; k < N; k++) ts_osc_init(&osc[k], &al_notes[k]);
 	for (long f = 0; f < total; f++)
 		for (int k = 0; k < N; k++) phrase[f] += ts_osc_next(&osc[k], f);
-	char fb[56] = "";
-	if (al_fallback[0]) snprintf(fb, sizeof fb, "plughw:CARD=%s", al_fallback);
-	const char *devs[2] = { "default", fb[0] ? fb : NULL };
-	int at = 0;
-	snd_pcm_t *pcm = NULL;
-	while (at < 2 && devs[at] && !(pcm = al_open(devs[at]))) at++;
-	if (!pcm) { free(phrase); free(buf); al_state = -1; fprintf(stderr, "sprite: alarm: no sound card would play it\n"); return NULL; }
-	if (at) fprintf(stderr, "sprite: alarm: the output wouldn't play it: on the OpenFrame's own card instead\n");
-	al_state = 1;
-	long pos = 0, played = 0;
+	struct al_slot slot[AL_SLOTS] = { 0 };
+	snprintf(slot[AL_MAIN].dev, sizeof slot[AL_MAIN].dev, "default");
+	double began = now_s();
 	while (!al_stop) {
-		double t = (double)played / TS_RATE;
-		double level = t >= AL_RISE ? 1 : AL_FROM + (1 - AL_FROM) * t / AL_RISE;
-		double g = 0.3 * 32767 * level;
-		for (int f = 0; f < AL_CHUNK; f++) {
-			double v = phrase[pos] * g;
-			if (v > 32767) v = 32767;
-			if (v < -32767) v = -32767;
-			buf[2 * f] = buf[2 * f + 1] = (int16_t)lrint(v);
-			if (++pos == total) pos = 0;
+		double now = now_s();
+		pthread_mutex_lock(&al_lock);
+		char extra[64] = "";
+		if (al_extra[0]) snprintf(extra, sizeof extra, "plughw:CARD=%s", al_extra);
+		pthread_mutex_unlock(&al_lock);
+		if (strcmp(extra, slot[AL_EXTRA].dev)) { // (the sound's gone to another card meanwhile)
+			al_close(&slot[AL_EXTRA], 0);
+			snprintf(slot[AL_EXTRA].dev, sizeof slot[AL_EXTRA].dev, "%s", extra);
 		}
-		for (long done = 0; done < AL_CHUNK;) {
-			snd_pcm_sframes_t w = snd_pcm_writei(pcm, buf + 2 * done, AL_CHUNK - done);
-			if (w < 0) w = snd_pcm_recover(pcm, (int)w, 1);
-			if (w < 0) { // (gone: the next card, if there's one left)
-				snd_pcm_close(pcm);
-				pcm = NULL;
-				while (++at < 2 && devs[at] && !(pcm = al_open(devs[at]))) {}
-				if (!pcm) break;
-				fprintf(stderr, "sprite: alarm: the output stopped playing it: on the OpenFrame's own card instead\n");
-				done = AL_CHUNK;
-				break;
+		// the level by how long it's been ringing (the same on every output, and kept by one opened again)
+		double t = now - began - AL_LEAD;
+		double level = t >= AL_RISE ? 1 : t <= 0 ? AL_FROM : AL_FROM + (1 - AL_FROM) * t / AL_RISE;
+		int open = 0;
+		for (int i = 0; i < AL_SLOTS; i++) {
+			struct al_slot *s = &slot[i];
+			if (!s->dev[0]) continue;
+			if (!s->pcm && now >= s->retry_at) {
+				if ((s->pcm = al_open(s->dev))) {
+					s->pos = s->frames = 0;
+					s->last_taken = now;
+					if (s->failed_said) fprintf(stderr, "sprite: alarm: %s plays it now\n", s->dev);
+					s->failed_said = false;
+				} else {
+					if (!s->failed_said) fprintf(stderr, "sprite: alarm: %s won't play it: tried again each second\n", s->dev);
+					s->failed_said = true;
+					s->retry_at = now + AL_RETRY;
+				}
 			}
-			done += w;
+			if (s->pcm && !al_feed(s, phrase, total, buf, now, level)) {
+				fprintf(stderr, "sprite: alarm: %s stopped playing it: tried again each second\n", s->dev);
+				s->failed_said = true;
+				al_close(s, now + AL_RETRY);
+			}
+			if (s->pcm) open++;
 		}
-		if (!pcm) break;
-		played += AL_CHUNK;
+		// nothing at all, a moment after starting: the shell says so (and it's still tried)
+		al_state = open || now - began < 1.5 ? 1 : -1;
+		usleep(AL_STEP_US);
 	}
-	if (pcm) {
-		snd_pcm_drop(pcm); // (between strikes, or near enough: stopping mid-strike cuts a ring that's dying away anyway)
-		snd_pcm_close(pcm);
-	}
+	for (int i = 0; i < AL_SLOTS; i++) al_close(&slot[i], 0);
 	free(phrase);
 	free(buf);
-	al_state = pcm || al_stop ? 0 : -1;
 	return NULL;
 }
 
-void audio_alarm_start(const char *fallback_card) {
+void audio_alarm_start(const char *extra_card) {
 	audio_alarm_stop();
-	snprintf(al_fallback, sizeof al_fallback, "%s", fallback_card ? fallback_card : "");
+	audio_alarm_extra(extra_card);
 	snd_config_update_free_global(); // (where the sound goes now: see audio_test_sound)
 	al_stop = false;
+	al_started = false;
 	al_state = 1;
 	al_running = pthread_create(&al_thread, NULL, al_play, NULL) == 0;
 	if (!al_running) al_state = -1;
 }
 
+void audio_alarm_extra(const char *card) {
+	pthread_mutex_lock(&al_lock);
+	snprintf(al_extra, sizeof al_extra, "%s", card ? card : "");
+	pthread_mutex_unlock(&al_lock);
+}
+
 void audio_alarm_stop(void) {
 	if (!al_running) return;
 	al_stop = true;
-	pthread_join(al_thread, NULL); // (a tenth of a second at most)
+	pthread_join(al_thread, NULL); // (a step of AL_STEP_US at most, as nothing in it blocks)
 	al_running = false;
 	al_state = 0;
+	al_started = false;
 }
 
 int audio_alarm_state(void) { return al_state; }
+bool audio_alarm_started(void) { return al_started; }
 
 /* ---- a USB DAC's connection, from what the kernel says of it in /proc ---- */
 //

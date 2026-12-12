@@ -112,9 +112,15 @@ static lv_obj_t *page_alarms, *page_alarm; // Alarms, and an alarm's own page (s
 static bool ring_up;                // an alarm's ringing, its screen up (see shell_alarm_ring)
 static bool alarms_live;            // the shell's built, and the compositor with it: alarms may ring
 static void al_ring_audio(void);
+static const char *own_card(char *ctl, size_t n);
+static void ring_vols_leftover(void);
 static void al_bell_update(void);
 static void al_bell_place(void);
 static void alarms_page_open(void);
+static void alarms_enter(void);
+static void al_list_show(void);
+static bool showing(lv_obj_t *page);
+static const char *state_path(const char *name);
 extern const lv_font_t sprite_clock_56;
 enum { NETINFO_ETH, NETINFO_WIFI };
 static int netinfo_kind; // the interface page_netinfo is about: the row tapped
@@ -688,15 +694,58 @@ static void clock_date_place(void) {
 
 static void updating_check(void);
 
-// Whether the time's right: only once it's been synced from the network this boot, as
-// OpenFrames have no clock battery (the OpenFrame 1) or a flat one, and start at whatever time
-// was saved or none. systemd-timesyncd's mark, or the kernel told it's in sync (another NTP
-// client). Once known, known for good: it's still right enough if the network goes.
+// After a restart (not a power cut), the clock's right from the start: the hardware clock keeps
+// going while the OpenFrame's powered, the kernel keeps it right while the time's synced, and
+// sets the time from it as it starts. Sprite says what the time was as it's stopped (clock-good,
+// only while the time's known), and if the hardware clock is at that or a little after it (a
+// restart's time, CLOCK_RESTART_S), it's trusted: so an alarm rings after a night's restart for
+// an update even if the network's down. After a power cut the hardware clock's lost the time
+// (there's no clock battery), so it's nowhere near, and isn't. Read once, and gone, so it's
+// never the one for a later start.
+#define CLOCK_RESTART_S (30 * 60)
+static bool clock_restarted(void) {
+	FILE *f = fopen(state_path("clock-good"), "r");
+	if (!f) return false;
+	long long stamp = 0, rtc = 0;
+	bool got = fscanf(f, "%lld", &stamp) == 1;
+	fclose(f);
+	unlink(state_path("clock-good"));
+	if ((f = fopen("/sys/class/rtc/rtc0/since_epoch", "r"))) {
+		got = fscanf(f, "%lld", &rtc) == 1 && got;
+		fclose(f);
+	} else got = false;
+	long long now = (long long)time(NULL);
+	bool ok = got && rtc >= stamp && rtc - stamp <= CLOCK_RESTART_S && llabs(now - rtc) <= 120;
+	fprintf(stderr, "sprite: the clock %s: the hardware clock %s after Sprite last stopped\n", ok ? "is trusted" : "waits for the network",
+		!got ? "couldn't be read" : ok ? "carried on" : "didn't carry on");
+	return ok;
+}
+
+// Said as Sprite stops (main.c), for clock_restarted
+void shell_clock_stamp(void) {
+	if (!shell_time_known()) return;
+	FILE *f = fopen(state_path("clock-good"), "w");
+	if (!f) return;
+	fprintf(f, "%lld\n", (long long)time(NULL));
+	fflush(f);
+	fsync(fileno(f));
+	fclose(f);
+}
+
+// Whether the time's right: once it's been synced from the network this boot, as OpenFrames
+// have no clock battery (the OpenFrame 1) or a flat one, and start at whatever time was saved
+// or none; or after a restart, as it carries on (clock_restarted). systemd-timesyncd's mark, or
+// the kernel told it's in sync (another NTP client). Once known, known for good: it's still
+// right enough if the network goes.
 bool shell_time_known(void) {
-	static bool known;
+	static bool known, asked;
 	if (!known) {
 		struct timex tx = { 0 };
 		known = access("/run/systemd/timesync/synchronized", F_OK) == 0 || ntp_adjtime(&tx) != TIME_ERROR;
+		if (!asked) {
+			asked = true;
+			known = clock_restarted() || known;
+		}
 	}
 	return known;
 }
@@ -728,6 +777,17 @@ static void update_clock(lv_timer_t *t) {
 		al_bell_place();
 	}
 	if (alarms_live) alarms_tick(); // (from the first tick of the event loop: not while the shell's still being built)
+	// the Alarms list, left showing: as things change (one switching itself off, a new day, the time becoming known)
+	static unsigned al_seen_version;
+	static int al_seen_day = -1;
+	static bool al_seen_known;
+	int today = known ? tm.tm_yday : -1;
+	if (alarms_version() != al_seen_version || today != al_seen_day || known != al_seen_known) {
+		al_seen_version = alarms_version();
+		al_seen_day = today;
+		al_seen_known = known;
+		if (showing(page_alarms)) al_list_show();
+	}
 	al_bell_update();
 	// next: just after the next second begins
 	if (clock_timer) lv_timer_set_period(clock_timer, 1000 - ts.tv_nsec / 1000000 + 5);
@@ -1078,7 +1138,12 @@ static void upd_box_clicked(lv_event_t *e);
 static void aud_box_clicked(lv_event_t *e);
 static void fw_box_clicked(lv_event_t *e) { fw_offer_open(); }
 static void bar_vol_hide(void);
-void shell_nowplaying_show(void) { bar_vol_hide(); pull_dismiss(); nowplaying_open(); }
+void shell_nowplaying_show(void) {
+	if (ring_up) return; // (never over an alarm's screen: its buttons would be hidden)
+	bar_vol_hide();
+	pull_dismiss();
+	nowplaying_open();
+}
 static void np_box_clicked(lv_event_t *e) { shell_nowplaying_show(); }
 static void bar_vol_slid(lv_event_t *e);
 static void bar_vol_pressed(lv_event_t *e);
@@ -1466,7 +1531,7 @@ static void open_app(struct sprite_app *a) {
 		return;
 	}
 	if (a->builtin && !strcmp(a->exec, "alarms")) {
-		alarms_page_open();
+		alarms_enter();
 		return;
 	}
 	if (a->builtin) {
@@ -1519,7 +1584,7 @@ static void bar_icon_tab(int t) {
 // The clock, and the bell beside it: Alarms (or, with Alarms showing, home again, as the gear's second tap is)
 static void clock_clicked(lv_event_t *e) {
 	if (!bar_app && (showing(page_alarms) || showing(page_alarm))) show_page(page_home);
-	else alarms_page_open();
+	else alarms_enter();
 }
 
 // The network icons (and the warning): Settings at Network.
@@ -1999,6 +2064,9 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 		lv_point_t p = { x, y };
 		lv_obj_t *o = drag_scroll ? lv_indev_search_obj(lv_screen_active(), &p) : NULL;
 		drag_slider = o && lv_obj_check_type(o, &lv_slider_class);
+		// a button held for its repeat (an alarm's time): it's held however the finger wanders, never a scroll
+		for (lv_obj_t *h = o; h; h = lv_obj_get_parent(h))
+			if (lv_obj_has_flag(h, LV_OBJ_FLAG_USER_1)) { drag_scroll = NULL; break; }
 		drag = ((drag_can_page || drag_scroll) && y >= BAR_H) || drag_can_pull ? DRAG_MAYBE : DRAG_NONE;
 		drag_x0 = x;
 		drag_y0 = y;
@@ -2677,7 +2745,11 @@ static const char *reason_text(const char *st) {
 
 static void reset_started(char *reply, void *data) {
 	const char *st = helper_reply_status(reply);
-	if (!strcmp(st, "ok")) return; // it restarts when it's done; the dialog stays till then
+	if (!strcmp(st, "ok")) { // it restarts when it's done; the dialog stays till then
+		alarms_forget(); // (they're the owner's: of-reset deletes them, and they're not written back)
+		al_bell_update();
+		return;
+	}
 	dialog_close();
 	lv_obj_t *card = dialog_open(NULL, STR_ERASE_FAILED, reason_text(st), true);
 	dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
@@ -4297,7 +4369,12 @@ static void aud_status_done(char *reply, void *data) {
 			}
 	aud_show();
 	bar_aud_update();
-	al_ring_audio(); // (an alarm that rang as Sprite started, before this was known: its volume now)
+	// an alarm ringing: its volume on the cards there are now (one that rang as Sprite started,
+	// before this was known; or the output's changed), and its bell on the OpenFrame's own card
+	// too while the output's a DAC. Otherwise a volume never put back, back.
+	if (ring_up) audio_alarm_extra(own_card(NULL, 0));
+	al_ring_audio();
+	ring_vols_leftover();
 }
 
 static void aud_refresh(void) { helper_request("audio-status\n", aud_status_done, NULL); }
@@ -5490,7 +5567,7 @@ static bool np_auto_ok(void) {
 
 static void np_started(void) {
 	np_pending = false;
-	if (!np_auto_ok() || screensaver_active()) return; // (the screensaver shows it already)
+	if (!np_auto_ok() || screensaver_active() || ring_up) return; // (the screensaver shows it already; nothing over an alarm)
 	if (sleeping || shell_dark()) { np_pending = true; return; }
 	if (sprite_idle_ms() < NP_AUTO_IDLE_MS) return;
 	bar_vol_hide();
@@ -7188,8 +7265,14 @@ static struct alarm al_edit;      // ... as it's being set
 static lv_obj_t *al_hour, *al_min, *al_ampm, *al_days[7], *al_days_text, *al_delete;
 static lv_obj_t *ring_scr, *ring_label, *ring_snooze;
 static lv_timer_t *ring_timer;
-static struct audio_level ring_saved; // the volume before the alarm set its own, put back after
-static bool ring_vol_saved;
+// The cards whose volume is the alarm's while it rings (al_ring_audio), and what each was
+#define RING_VOLS 2
+static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set)
+static int ring_vols_n;
+static lv_timer_t *ring_vol_timer;     // waiting for the sound to start, to raise the volume in its silence
+static lv_timer_t *ring_restore_timer; // ... and after it's stopped, to put the volume back once it's quite gone
+static uint32_t ring_vol_wait;
+static char ring_name[80];             // what the ring screen says (the alarm's name)
 static uint32_t ring_glance_at;
 
 static const char *const al_day_names[7] = { STR_ALARMS_MON, STR_ALARMS_TUE, STR_ALARMS_WED, STR_ALARMS_THU, STR_ALARMS_FRI, STR_ALARMS_SAT, STR_ALARMS_SUN };
@@ -7239,7 +7322,10 @@ static void al_bell_update(void) {
 		if (set) lv_obj_remove_flag(bar_bell, LV_OBJ_FLAG_HIDDEN);
 		else lv_obj_add_flag(bar_bell, LV_OBJ_FLAG_HIDDEN);
 	}
-	lv_obj_set_style_text_color(lv_obj_get_child(bar_bell, 0), lv_color_hex(shell_time_known() ? C_DIM : C_WARN), 0);
+	static int was = -1; // (set only when it changes: setting it redraws it)
+	int known = shell_time_known();
+	if (known != was) lv_obj_set_style_text_color(lv_obj_get_child(bar_bell, 0), lv_color_hex(known ? C_DIM : C_WARN), 0);
+	was = known;
 }
 
 /* the Alarms page */
@@ -7253,11 +7339,13 @@ static bool al_vol_here(void) { return aud_can_slide() || !aud_known; }
 
 static void al_card_clicked(lv_event_t *e) { al_open_edit(lv_event_get_user_data(e)); }
 
+static void al_list_show_cb(void *unused) { al_list_show(); }
+
 static void al_switched(lv_event_t *e) {
 	struct alarm *a = lv_event_get_user_data(e);
 	a->on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
-	alarms_changed(a); // (switched off, its snooze goes too)
-	lv_async_call((lv_async_cb_t)al_list_show, NULL); // (not from inside the switch's own event: the list, the switch with it, is made again)
+	if (!alarms_changed(a)) show_toast(STR_ALARMS_SAVE_FAILED, 5000); // (switched off, its snooze goes too)
+	lv_async_call(al_list_show_cb, NULL); // (not from inside the switch's own event: the list, the switch with it, is made again)
 	al_bell_update();
 }
 
@@ -7273,7 +7361,7 @@ static void al_card(struct alarm *a) {
 	lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(c, al_card_clicked, LV_EVENT_CLICKED, a);
 	rounded(c);
-	uint32_t col = a->on ? C_TEXT : C_DIM;
+	uint32_t col = a->on || a->snooze ? C_TEXT : C_DIM;
 	char t[48];
 	if (clock_24) snprintf(t, sizeof t, "%02d:%02d", a->hour, a->min);
 	else snprintf(t, sizeof t, "%d:%02d", a->hour % 12 ? a->hour % 12 : 12, a->min);
@@ -7329,7 +7417,7 @@ static void al_card(struct alarm *a) {
 	lv_obj_set_size(sw, 72, 38);
 	lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
 	lv_obj_set_ext_click_area(sw, 20);
-	if (a->on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+	if (a->on || a->snooze) lv_obj_add_state(sw, LV_STATE_CHECKED); // (a once alarm, snoozed, is still to ring: on till that's done, or it's switched off)
 	lv_obj_add_event_cb(sw, al_switched, LV_EVENT_VALUE_CHANGED, a);
 }
 
@@ -7486,8 +7574,12 @@ static void al_edit_show(void) {
 	show_if(al_vol_note, !al_vol_here());
 }
 
+static struct alarm al_edit_was; // al_edit as it was opened: Back says if it's been changed
+static bool al_edit_open;        // the alarm's page left by the home pill, say, mid-way: Alarms comes back to it as it was
+
 static void al_open_edit(struct alarm *a) {
 	al_editing = a;
+	al_edit_open = true;
 	if (a) {
 		al_edit = *a;
 	} else {
@@ -7505,12 +7597,34 @@ static void al_open_edit(struct alarm *a) {
 	else lv_obj_add_flag(al_delete, LV_OBJ_FLAG_HIDDEN);
 	if (clock_24) lv_obj_add_flag(al_ampm, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_remove_flag(al_ampm, LV_OBJ_FLAG_HIDDEN);
+	al_edit_was = al_edit;
 	al_edit_show();
 	show_page(page_alarm);
 	lv_obj_scroll_to_y(page_alarm, 0, LV_ANIM_OFF);
 }
 
-static void al_edit_back(lv_event_t *e) { alarms_page_open(); }
+static bool al_edit_changed(void) {
+	const struct alarm *a = &al_edit, *b = &al_edit_was;
+	return a->hour != b->hour || a->min != b->min || a->days != b->days || a->ring_min != b->ring_min || a->snooze_min != b->snooze_min ||
+	       a->volume != b->volume || strcmp(a->sound, b->sound) || strcmp(a->label, b->label);
+}
+
+static void al_edit_back(lv_event_t *e) {
+	bool changed = al_edit_changed();
+	al_edit_open = false;
+	alarms_page_open();
+	if (changed) show_toast(STR_ALARMS_NOT_SAVED, 2500); // (after: a new page clears any toast)
+}
+
+// Alarms from the home screen (its tile, the bar's clock): back to an alarm's page that was left
+// part-way, as it was, or the list
+static void alarms_enter(void) {
+	if (!al_edit_open) { alarms_page_open(); return; }
+	bar_vol_hide();
+	pull_dismiss();
+	bar_leave_app();
+	show_page(page_alarm);
+}
 
 // When it'll ring, said as it's saved: "Rings at 07:30 tomorrow"
 static void al_saved_toast(const struct alarm *a) {
@@ -7546,16 +7660,19 @@ static void al_save_clicked(lv_event_t *e) {
 	a->on = true; // (setting it is wanting it)
 	a->ring_until = ring_until;
 	a->done_day = 0;
-	alarms_changed(a);
+	bool saved = alarms_changed(a);
+	al_edit_open = false;
 	alarms_page_open();
 	al_bell_update();
-	if (shell_time_known()) al_saved_toast(a);
+	if (!saved) show_toast(STR_ALARMS_SAVE_FAILED, 5000);
+	else if (shell_time_known()) al_saved_toast(a);
 }
 
 static void al_delete_go(lv_event_t *e) {
 	dialog_close();
-	if (al_editing) alarms_remove(al_editing);
+	if (al_editing && !alarms_remove(al_editing)) show_toast(STR_ALARMS_SAVE_FAILED, 5000);
 	al_editing = NULL;
+	al_edit_open = false;
 	alarms_page_open();
 	al_bell_update();
 }
@@ -7589,6 +7706,8 @@ static void al_noop(lv_event_t *e) {}
 static lv_obj_t *al_step_button(lv_obj_t *parent, const char *sym, int step) {
 	lv_obj_t *b = button(parent, sym, BUTTON_OTHER, al_noop, NULL);
 	lv_obj_set_width(b, AL_DIGIT_W);
+	lv_obj_add_flag(b, LV_OBJ_FLAG_USER_1); // (held: see drag_input)
+	lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLL_CHAIN); // (nor LVGL's scroll: a finger that wanders as it's held keeps it held)
 	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)step);
 	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)step);
 	lv_obj_add_event_cb(b, al_time_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)step);
@@ -7637,6 +7756,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_flex_flow(time, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(time, 8, 0);
+	lv_obj_set_style_pad_right(time, 12, 0); // (room for am/pm's touch, which goes no further than this)
 	lv_obj_remove_flag(time, LV_OBJ_FLAG_SCROLLABLE);
 	al_time_col(time, 60, &al_hour);
 	lv_obj_t *colon = lv_label_create(time);
@@ -7725,32 +7845,150 @@ static void build_alarm(lv_obj_t *scr) {
    layer, as the screensaver and Now Playing are), and main.c gives it the touches, which go
    to its buttons */
 
-// The card's volume the alarm's while it rings, once it's known which card and control that is.
-// What it was is kept in the state directory meanwhile, so if Sprite starts again while it
-// rings, it's that that's put back, not the alarm's own
-static void al_ring_audio(void) {
-	if (!ring_up || ring_vol_saved || !aud_can_slide()) return;
-	FILE *f = fopen(state_path("alarm-volume"), "r");
-	if (f) { // (for this card: the sound may have gone elsewhere since)
-		char card[40];
-		ring_vol_saved = fscanf(f, "%39s %ld %ld %d %d", card, &ring_saved.raw[0], &ring_saved.raw[1], &ring_saved.sw[0], &ring_saved.sw[1]) == 5 && !strcmp(card, aud_out);
-		fclose(f);
+// The volume's the alarm's while it rings, on the output's card (where the OpenFrame sets it)
+// and, while that's a USB DAC, on the OpenFrame's own card too (the bell rings there as well).
+// It's raised once the sound's started, in its moment of silence first, and put back a moment
+// after it's stopped (RING_RESTORE_MS, as the last of it plays out), so nothing a card does as it
+// starts or stops is heard at the alarm's volume. What each card was is kept in the state
+// directory too (alarm-volume, a line each: card, control, level), so if Sprite starts again
+// while it rings, or before it put it back, it's that that's put back.
+#define RING_RESTORE_MS 400
+
+// The OpenFrame's own card while the sound goes to another, and the control for its volume
+static const char *own_card(char *ctl, size_t n) {
+	if (!aud_known || !strcmp(aud_kind, "builtin")) return NULL;
+	for (int i = 0; i < aud_n; i++) {
+		if (strcmp(aud_cards[i].kind, "builtin") || !strcmp(aud_cards[i].id, aud_out)) continue;
+		if (ctl) {
+			static const char *const ctls[] = { "Master", "PCM", "Speaker", "Headphone" };
+			ctl[0] = 0;
+			for (size_t k = 0; k < sizeof ctls / sizeof ctls[0] && !ctl[0]; k++)
+				if (audio_volume(aud_cards[i].id, ctls[k]) >= 0) snprintf(ctl, n, "%s", ctls[k]);
+		}
+		return aud_cards[i].id;
 	}
-	if (!ring_vol_saved && audio_volume_save(aud_out, aud_mixer, &ring_saved)) {
-		ring_vol_saved = true;
-		f = fopen(state_path("alarm-volume"), "w");
-		if (f) {
-			fprintf(f, "%s %ld %ld %d %d\n", aud_out, ring_saved.raw[0], ring_saved.raw[1], ring_saved.sw[0], ring_saved.sw[1]);
-			fflush(f);
-			fsync(fileno(f));
-			fclose(f);
+	return NULL;
+}
+
+static bool card_here(const char *card) {
+	for (int i = 0; i < aud_n; i++)
+		if (!strcmp(aud_cards[i].id, card)) return true;
+	return false;
+}
+
+static void ring_vols_write(void) {
+	if (!ring_vols_n) { unlink(state_path("alarm-volume")); return; }
+	char tmp[300];
+	snprintf(tmp, sizeof tmp, "%s.new", state_path("alarm-volume"));
+	FILE *f = fopen(tmp, "w");
+	if (!f) return;
+	for (int i = 0; i < ring_vols_n; i++) {
+		const struct ring_vol *v = &ring_vols[i];
+		fprintf(f, "%s\t%s\t%ld\t%ld\t%d\t%d\n", v->card, v->ctl, v->lvl.raw[0], v->lvl.raw[1], v->lvl.sw[0], v->lvl.sw[1]);
+	}
+	bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+	if (fclose(f) == 0 && ok) rename(tmp, state_path("alarm-volume"));
+	else unlink(tmp);
+}
+
+// What the file says a card was (Sprite started again since it was saved)
+static bool ring_vol_from_file(struct ring_vol *v) {
+	FILE *f = fopen(state_path("alarm-volume"), "r");
+	if (!f) return false;
+	char line[256];
+	bool found = false;
+	while (!found && fgets(line, sizeof line, f)) {
+		struct ring_vol r = { 0 };
+		if (sscanf(line, "%31[^\t]\t%63[^\t]\t%ld\t%ld\t%d\t%d", r.card, r.ctl, &r.lvl.raw[0], &r.lvl.raw[1], &r.lvl.sw[0], &r.lvl.sw[1]) == 6 && !strcmp(r.card, v->card) && !strcmp(r.ctl, v->ctl)) {
+			v->lvl = r.lvl;
+			found = true;
 		}
 	}
-	if (!ring_vol_saved) return;
-	int want = ring_volume;
-	audio_set_volume(aud_out, aud_mixer, want);
-	// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
-	for (int v = want + 1; audio_volume(aud_out, aud_mixer) <= 0 && v <= 100; v++) audio_set_volume(aud_out, aud_mixer, v);
+	fclose(f);
+	return found;
+}
+
+static void ring_vols_restore(void) {
+	for (int i = 0; i < ring_vols_n; i++)
+		if (card_here(ring_vols[i].card)) audio_volume_restore(ring_vols[i].card, ring_vols[i].ctl, &ring_vols[i].lvl);
+	ring_vols_n = 0;
+	ring_vols_write();
+}
+
+// A volume the alarm set, never put back (Sprite stopped as it rang, or just after): back now
+static void ring_vols_leftover(void) {
+	static bool done;
+	if (done || !aud_known || ring_up || ring_restore_timer) return;
+	done = true;
+	FILE *f = fopen(state_path("alarm-volume"), "r");
+	if (!f) return;
+	char line[256];
+	ring_vols_n = 0;
+	while (ring_vols_n < RING_VOLS && fgets(line, sizeof line, f)) {
+		struct ring_vol *r = &ring_vols[ring_vols_n];
+		if (sscanf(line, "%31[^\t]\t%63[^\t]\t%ld\t%ld\t%d\t%d", r->card, r->ctl, &r->lvl.raw[0], &r->lvl.raw[1], &r->lvl.sw[0], &r->lvl.sw[1]) == 6) ring_vols_n++;
+	}
+	fclose(f);
+	fprintf(stderr, "sprite: alarm: the volume it set was never put back: put back now\n");
+	ring_vols_restore();
+}
+
+// The alarm's volume on the cards it rings on (again each second while it rings: what's
+// changed it, or a card that's come or gone, is put right)
+static void al_ring_audio(void) {
+	if (!ring_up || ring_vol_timer) return; // (not till its sound's started)
+	struct { const char *card, *ctl; } want[RING_VOLS];
+	int nw = 0;
+	char own_ctl[64];
+	if (aud_can_slide()) { want[nw].card = aud_out; want[nw++].ctl = aud_mixer; }
+	const char *own = own_card(own_ctl, sizeof own_ctl);
+	if (own && own_ctl[0]) { want[nw].card = own; want[nw++].ctl = own_ctl; }
+	bool changed = false;
+	// a card it's not rung on any more (the output's changed): back to what it was
+	for (int i = 0; i < ring_vols_n;) {
+		bool still = false;
+		for (int k = 0; k < nw; k++) still |= !strcmp(ring_vols[i].card, want[k].card) && !strcmp(ring_vols[i].ctl, want[k].ctl);
+		if (still) { i++; continue; }
+		if (card_here(ring_vols[i].card)) audio_volume_restore(ring_vols[i].card, ring_vols[i].ctl, &ring_vols[i].lvl);
+		ring_vols[i] = ring_vols[--ring_vols_n];
+		changed = true;
+	}
+	// a card it's rung on: what it was kept first (the file's, if Sprite's started again as it rang)
+	for (int k = 0; k < nw; k++) {
+		bool have = false;
+		for (int i = 0; i < ring_vols_n; i++) have |= !strcmp(ring_vols[i].card, want[k].card) && !strcmp(ring_vols[i].ctl, want[k].ctl);
+		if (have || ring_vols_n >= RING_VOLS) continue;
+		struct ring_vol *v = &ring_vols[ring_vols_n];
+		snprintf(v->card, sizeof v->card, "%s", want[k].card);
+		snprintf(v->ctl, sizeof v->ctl, "%s", want[k].ctl);
+		if (!ring_vol_from_file(v) && !audio_volume_save(v->card, v->ctl, &v->lvl)) continue;
+		v->set = -1;
+		ring_vols_n++;
+		changed = true;
+	}
+	if (changed) ring_vols_write();
+	for (int i = 0; i < ring_vols_n; i++) {
+		const char *c = ring_vols[i].card, *ctl = ring_vols[i].ctl;
+		if (ring_vols[i].set >= 0 && audio_volume(c, ctl) == ring_vols[i].set) continue;
+		audio_set_volume(c, ctl, ring_volume);
+		// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
+		for (int v = ring_volume + 1; audio_volume(c, ctl) <= 0 && v <= 100; v++) audio_set_volume(c, ctl, v);
+		ring_vols[i].set = audio_volume(c, ctl);
+	}
+}
+
+static void ring_vol_wait_tick(lv_timer_t *t) {
+	if (!audio_alarm_started() && lv_tick_elaps(ring_vol_wait) < 1500) return;
+	lv_timer_delete(ring_vol_timer);
+	ring_vol_timer = NULL;
+	al_ring_audio();
+}
+
+static void ring_restore_tick(lv_timer_t *t) {
+	lv_timer_delete(ring_restore_timer);
+	ring_restore_timer = NULL;
+	ring_vols_restore();
+	nowplaying_alarm(false); // (what was playing goes on, at its own volume)
 }
 
 static void ring_snooze_clicked(lv_event_t *e) {
@@ -7809,9 +8047,15 @@ static void ring_tick(lv_timer_t *t) {
 	if (lv_tick_elaps(ring_glance_at) >= GLANCE_REPEAT_MS) {
 		ring_glance_at = lv_tick_get();
 		if (sleeping) { sprite_set_asleep(false); shell_wake(); }
-		else glance(); // (of-backlight does nothing with it unless it's dark)
+		else { // (a wake, not a glance: of-backlight takes it as a glance in the dark, and wakes a screen it thinks is off, should it have restarted meanwhile and come back off)
+			glancing = true;
+			glance_asked = lv_tick_get();
+			sysinfo_backlight_request("wake");
+		}
 	}
-	if (audio_alarm_state() < 0) lv_label_set_text(ring_label, STR_ALARMS_NO_SOUND);
+	const char *say = audio_alarm_state() < 0 ? STR_ALARMS_NO_SOUND : ring_name;
+	if (strcmp(say, lv_label_get_text(ring_label))) lv_label_set_text(ring_label, say);
+	al_ring_audio();
 }
 
 void shell_alarm_ring(const struct alarm *a) {
@@ -7826,20 +8070,26 @@ void shell_alarm_ring(const struct alarm *a) {
 	else glance();
 	ring_glance_at = lv_tick_get();
 	screensaver_alarm(true);
-	lv_label_set_text(ring_label, a->label[0] ? a->label : STR_ALARMS_ALARM);
+	snprintf(ring_name, sizeof ring_name, "%s", a->label[0] ? a->label : STR_ALARMS_ALARM);
+	lv_label_set_text(ring_label, ring_name);
 	ring_volume = a->volume;
 	ring_snooze_min = a->snooze_min;
 	lv_obj_remove_flag(ring_scr, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(ring_scr);
 	ring_up = true;
 	sprite_set_alarm(true);
-	// Its sound, at its volume: an app that's playing stops for it, and the card's volume is the alarm's while it rings (where the OpenFrame sets it)
+	// Its sound: an app that's playing stops for it, and the card's volume is the alarm's once
+	// the sound's started (al_ring_audio). A volume still to be put back from one just before
+	// stays as it is: what's kept is what it was before that.
+	if (ring_restore_timer) {
+		lv_timer_delete(ring_restore_timer);
+		ring_restore_timer = NULL;
+	}
+	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1; // (another alarm, in one's place: its volume)
 	nowplaying_alarm(true);
-	al_ring_audio();
-	const char *own = NULL; // the OpenFrame's own card, if the sound's going elsewhere: there, if the output won't play it
-	for (int i = 0; i < aud_n; i++)
-		if (!strcmp(aud_cards[i].kind, "builtin") && strcmp(aud_cards[i].id, aud_out)) own = aud_cards[i].id;
-	audio_alarm_start(own);
+	audio_alarm_start(own_card(NULL, 0));
+	ring_vol_wait = lv_tick_get();
+	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
 	if (!ring_timer) ring_timer = lv_timer_create(ring_tick, 1000, NULL);
 	sprite_request_frame();
 	sprite_lvgl_kick();
@@ -7849,10 +8099,11 @@ static void alarms_go(lv_timer_t *t) { alarms_live = true; }
 
 void shell_alarm_quiet(void) {
 	audio_alarm_stop();
-	if (ring_vol_saved && aud_can_slide()) audio_volume_restore(aud_out, aud_mixer, &ring_saved);
-	ring_vol_saved = false;
-	unlink(state_path("alarm-volume"));
-	nowplaying_alarm(false);
+	if (ring_vol_timer) {
+		lv_timer_delete(ring_vol_timer);
+		ring_vol_timer = NULL;
+	}
+	if (!ring_restore_timer) ring_restore_timer = lv_timer_create(ring_restore_tick, RING_RESTORE_MS, NULL);
 	if (ring_timer) {
 		lv_timer_delete(ring_timer);
 		ring_timer = NULL;
