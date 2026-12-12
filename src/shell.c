@@ -7640,6 +7640,11 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_add_flag(al_ampm, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_set_ext_click_area(al_ampm, 16);
 	lv_obj_add_event_cb(al_ampm, al_ampm_clicked, LV_EVENT_CLICKED, NULL);
+	// on the digits' baseline (both are centred in the row), and as close to them as the gap
+	// between the columns: back over the room the minutes' column leaves at the right of "00"
+	const lv_font_t *big = &sprite_clock_56, *small = &lv_font_montserrat_28;
+	lv_obj_set_style_translate_y(al_ampm, (big->line_height / 2 - big->base_line) - (small->line_height / 2 - small->base_line), 0);
+	lv_obj_set_style_margin_left(al_ampm, -(AL_DIGIT_W - 2 * (int)lv_font_get_glyph_width(big, '0', '0')) / 2, 0);
 	lv_obj_t *right = lv_obj_create(body);
 	lv_obj_remove_style_all(right);
 	lv_obj_set_size(right, 7 * AL_DAY_W + 6 * 6, LV_SIZE_CONTENT);
