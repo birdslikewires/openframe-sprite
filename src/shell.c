@@ -2249,7 +2249,14 @@ static void layout_write(void) {
 // Settings is the gear, not a tile; the Shop is a tile, moved like any other
 static bool on_grid(const struct sprite_app *a) { return !a->hidden && !a->gone && !a->saver && !a->service && (!a->builtin || !strcmp(a->exec, "shop") || !strcmp(a->exec, "alarms")); }
 
-// Fills slots[] from the layout, then the rest in name order; returns the number of pages used.
+static bool slotted(const struct sprite_app *a) {
+	for (int s = 0; s < MAX_SLOTS; s++)
+		if (slots[s] == a) return true;
+	return false;
+}
+
+// Fills slots[] from the layout, then the rest: Alarms first, then the Shop, then the apps in
+// name order; returns the number of pages used.
 static int layout_assign(void) {
 	if (n_placed < 0) layout_read();
 	memset(slots, 0, sizeof slots);
@@ -2264,11 +2271,23 @@ static int layout_assign(void) {
 			break;
 		}
 	}
+	// Alarms, built in, is the first tile till it's moved: one the layout hasn't placed (a new
+	// unit, or one that had a layout before there were Alarms) goes in front, the tiles up to the
+	// first gap moving along one for it, and that's kept.
 	for (int k = 0; k < apps_count(); k++) {
 		struct sprite_app *a = apps_get(k);
-		bool already = false;
-		for (int s = 0; s < MAX_SLOTS; s++) already |= slots[s] == a;
-		if (!on_grid(a) || already) continue;
+		if (!on_grid(a) || !a->builtin || strcmp(a->exec, "alarms") || slotted(a)) continue;
+		int e = 0;
+		while (e < MAX_SLOTS && slots[e]) e++;
+		if (e == MAX_SLOTS) break;
+		memmove(&slots[1], &slots[0], e * sizeof slots[0]);
+		slots[0] = a;
+		if (n_placed > 0) layout_write();
+	}
+	for (int pass = 0; pass < 2; pass++) // the Shop (built in) before the apps
+	for (int k = 0; k < apps_count(); k++) {
+		struct sprite_app *a = apps_get(k);
+		if (!on_grid(a) || a->builtin != !pass || slotted(a)) continue;
 		int s = 0;
 		while (s < MAX_SLOTS && slots[s]) s++;
 		if (s == MAX_SLOTS) { fprintf(stderr, "sprite: no room on the home screen for %s\n", a->name); continue; }
