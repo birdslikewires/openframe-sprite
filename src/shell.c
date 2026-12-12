@@ -7156,7 +7156,7 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_CARD_PAD 24
 #define AL_CARD_TEXT_X(h24) ((h24) ? 170 : 200) // its words, after the time (and am or pm)
 #define AL_DAY_W 46       // a day's button on the alarm's page
-#define AL_DIGIT_W 120    // the time's hours and minutes, each a column with a button above and below
+#define AL_DIGIT_W 104    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
 #define AL_RING_BTN_W 314
 #define AL_RING_BTN_H 96
@@ -7610,13 +7610,14 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_pad_top(body, 16, 0);
 	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	// (the time in the middle of its half, across, and of the days' column, Repeats to Snooze for, down)
+	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_t *time = lv_obj_create(body);
 	lv_obj_remove_style_all(time);
-	lv_obj_set_size(time, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_size(time, LV_PCT(50), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(time, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(time, 12, 0);
 	lv_obj_remove_flag(time, LV_OBJ_FLAG_SCROLLABLE);
 	al_time_col(time, 60, &al_hour);
@@ -7627,7 +7628,6 @@ static void build_alarm(lv_obj_t *scr) {
 	al_time_col(time, 1, &al_min);
 	al_ampm = button(time, "am", BUTTON_OTHER, al_ampm_clicked, NULL);
 	lv_obj_set_width(al_ampm, 72);
-	lv_obj_set_style_margin_left(al_ampm, 8, 0);
 	lv_obj_t *right = lv_obj_create(body);
 	lv_obj_remove_style_all(right);
 	lv_obj_set_size(right, 7 * AL_DAY_W + 6 * 6, LV_SIZE_CONTENT);
