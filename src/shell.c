@@ -7609,11 +7609,20 @@ static bool al_edit_changed(void) {
 	       a->volume != b->volume || strcmp(a->sound, b->sound) || strcmp(a->label, b->label);
 }
 
-static void al_edit_back(lv_event_t *e) {
-	bool changed = al_edit_changed();
+static void al_edit_leave(void) {
 	al_edit_open = false;
 	alarms_page_open();
-	if (changed) show_toast(STR_ALARMS_NOT_SAVED, 2500); // (after: a new page clears any toast)
+}
+static void al_edit_discard(lv_event_t *e) {
+	dialog_close();
+	al_edit_leave();
+}
+// Back asks first if anything's been changed: Cancel stays on the page as it is
+static void al_edit_back(lv_event_t *e) {
+	if (!al_edit_changed()) { al_edit_leave(); return; }
+	lv_obj_t *card = dialog_open(NULL, STR_ALARMS_NOT_SAVED, al_editing ? STR_ALARMS_NOT_SAVED_CHANGED : STR_ALARMS_NOT_SAVED_NEW, true);
+	dialog_button(card, STR_ALARMS_DISCARD, BUTTON_DANGER, al_edit_discard, NULL);
+	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
 }
 
 // Alarms from the home screen (its tile, the bar's clock): back to an alarm's page that was left
