@@ -631,12 +631,14 @@ static int text_w(const char *txt, const lv_font_t *f) {
 // digit's cell is as wide as the 0's ink, and each colon's its own ink and
 // CLK_COLON_GAP either side; the ink's centred in its cell (the font's glyphs sit at the left
 // of their advance, so centring by that put a colon nearer the digit before it than after).
-// Only a 12-hour clock's hour, one digit or two, changes how wide it is; the date's placed for
-// the widest
+// Only a 12-hour clock's hour, one digit or two, and its am or pm change how wide it is: the
+// date follows those, CLK_DATE_GAP after the time as it is (so it moves just at 10 and 1
+// o'clock, and noon and midnight)
 #define CLK_COLON_GAP 1
 #define CLK_DATE_GAP 16
 static lv_obj_t *clk_cell[8], *clk_ampm;
 static int clk_w[8];
+static int clk_date_x = -1;
 
 // The cell's character, its ink centred
 static void clk_set(int i, char c) {
@@ -649,30 +651,38 @@ static void clk_set(int i, char c) {
 	lv_obj_set_style_pad_left(clk_cell[i], pad, 0);
 }
 
+static void clock_date_place(void);
 static void clock_layout(void) {
 	const lv_font_t *f = &lv_font_montserrat_20;
 	lv_font_glyph_dsc_t g;
 	int dw = 13, colon = 4;
 	if (lv_font_get_glyph_dsc(f, &g, '0', 0)) dw = g.box_w; // (the 4's a pixel wider, taken from its neighbours' room: as wide as that, they were spaced out)
 	if (lv_font_get_glyph_dsc(f, &g, ':', 0)) colon = g.box_w;
-	int w = 0;
 	for (int i = 0; i < 8; i++) {
 		bool is_colon = i == 2 || i == 5, on = clock_secs || i < 5;
 		int cw = clk_w[i] = is_colon ? colon + 2 * CLK_COLON_GAP : dw;
 		lv_obj_set_width(clk_cell[i], cw);
 		lv_label_set_text(clk_cell[i], ""); // (set again, its ink centred for this width)
 		clk_set(i, is_colon ? ':' : '0');
-		if (on) w += cw;
 		show_if(clk_cell[i], on);
 	}
-	int aw = text_w("am", f) > text_w("pm", f) ? text_w("am", f) : text_w("pm", f), sp = text_w(" ", f);
-	lv_obj_set_width(clk_ampm, aw);
-	lv_obj_set_style_margin_left(clk_ampm, sp, 0);
+	lv_obj_set_style_margin_left(clk_ampm, text_w(" ", f), 0);
 	show_if(clk_ampm, !clock_24);
-	if (!clock_24) w += sp + aw;
-	// The date where the widest time ends, so it never moves as the time does; the clock's
-	// touch target fits the time as it is, its pressed light centred on it
-	lv_obj_align(bar_date, LV_ALIGN_LEFT_MID, CLOCK_PAD + w + CLK_DATE_GAP, 0);
+	clk_date_x = -1;
+	clock_date_place();
+}
+
+// The date where the time ends (the clock's touch target fits the time as it is, its pressed
+// light centred on it)
+static void clock_date_place(void) {
+	int w = 0;
+	for (int i = 0; i < 8; i++)
+		if (!lv_obj_has_flag(clk_cell[i], LV_OBJ_FLAG_HIDDEN)) w += clk_w[i];
+	if (!clock_24) w += text_w(" ", &lv_font_montserrat_20) + text_w(lv_label_get_text(clk_ampm), &lv_font_montserrat_20);
+	int x = CLOCK_PAD + w + CLK_DATE_GAP;
+	if (x == clk_date_x) return;
+	clk_date_x = x;
+	lv_obj_align(bar_date, LV_ALIGN_LEFT_MID, x, 0);
 	al_bell_place(); // (beside the date, wherever that's gone)
 }
 
@@ -709,6 +719,7 @@ static void update_clock(lv_timer_t *t) {
 		if (!known) s[0] = 0;
 		if (strcmp(s, lv_label_get_text(clk_ampm))) lv_label_set_text(clk_ampm, s);
 	}
+	clock_date_place();
 	lv_obj_set_style_text_color(bar_clock, lv_color_hex(known ? C_TEXT : C_DIM), 0);
 	if (known) strftime(s, sizeof s, "%a %e %b", &tm);
 	else s[0] = 0;
