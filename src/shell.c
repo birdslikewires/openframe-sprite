@@ -7158,6 +7158,8 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_DAY_W 46       // a day's button on the alarm's page
 #define AL_TIME_IN 12     // the alarm's time, left of the middle of its half by this
 #define AL_RIGHT_GAP 12   // between the rows of the alarm's page's right column
+#define AL_RIGHT_IN 16    // ... and the column, in from the page's right edge by this
+#define AL_VOLUME_GAP 16  // more, over the alarm's volume
 #define AL_DIGIT_W 104    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
 #define AL_RING_BTN_W 314
@@ -7611,6 +7613,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_remove_style_all(body);
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_right(body, AL_RIGHT_IN, 0); // (the right column in from the edge a little more)
 	// The time in the left half (a little to the left of its middle: AL_TIME_IN), and halfway down
 	// the right column from its days to Snooze for (Repeats, over them, left out: its height in
 	// the time's margin, as the column's gap)
@@ -7671,6 +7674,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_t *vr = lv_obj_create(page_alarm);
 	lv_obj_remove_style_all(vr);
 	lv_obj_set_size(vr, LV_PCT(100), ROW_H);
+	lv_obj_set_style_margin_top(vr, AL_VOLUME_GAP, 0);
 	lv_obj_set_flex_flow(vr, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(vr, BUTTON_GAP, 0);
