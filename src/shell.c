@@ -7156,9 +7156,8 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_CARD_PAD 24
 #define AL_CARD_TEXT_X(h24) ((h24) ? 170 : 200) // its words, after the time (and am or pm)
 #define AL_DAY_W BUTTON_H // a day's button on the alarm's page, square: as its - and + are
-#define AL_TIME_IN 12     // the alarm's time, left of the middle of its half by this
 #define AL_RIGHT_GAP 12   // between the rows of the alarm's page's right column
-#define AL_RIGHT_IN 24    // ... and the column, in from the page's right edge by this
+#define AL_SIDE_IN 24     // the time and that column, in from the page's sides by this
 #define AL_VOLUME_GAP 16  // more, over the alarm's volume
 #define AL_DIGIT_W 104    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
@@ -7451,7 +7450,7 @@ static void al_edit_show(void) {
 	lv_label_set_text(al_hour, t);
 	snprintf(t, sizeof t, "%02d", al_edit.min);
 	lv_label_set_text(al_min, t);
-	lv_label_set_text(lv_obj_get_child(al_ampm, 0), al_edit.hour < 12 ? "am" : "pm");
+	lv_label_set_text(al_ampm, al_edit.hour < 12 ? "am" : "pm");
 	for (int i = 0; i < 7; i++) {
 		if (al_edit.days & (1 << i)) lv_obj_add_state(al_days[i], LV_STATE_CHECKED);
 		else lv_obj_remove_state(al_days[i], LV_STATE_CHECKED);
@@ -7613,19 +7612,18 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_remove_style_all(body);
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
-	lv_obj_set_style_pad_right(body, AL_RIGHT_IN, 0); // (the right column in from the edge a little more)
-	// The time in the left half (a little to the left of its middle: AL_TIME_IN), and halfway down
-	// the right column from its days to Snooze for (Repeats, over them, left out: its height in
-	// the time's margin, as the column's gap)
+	// The time in from the left as far as the right column is from the right, and halfway down
+	// that column from its days to Snooze for (Repeats, over them, left out: its height in the
+	// time's margin, as the column's gap)
+	lv_obj_set_style_pad_hor(body, AL_SIDE_IN, 0);
 	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_t *time = lv_obj_create(body);
 	lv_obj_remove_style_all(time);
-	lv_obj_set_size(time, LV_PCT(50), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_right(time, 2 * AL_TIME_IN, 0);
+	lv_obj_set_size(time, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
 	lv_obj_set_style_margin_top(time, lv_font_get_line_height(&lv_font_montserrat_14) + AL_RIGHT_GAP, 0);
 	lv_obj_set_flex_flow(time, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(time, 8, 0);
 	lv_obj_remove_flag(time, LV_OBJ_FLAG_SCROLLABLE);
 	al_time_col(time, 60, &al_hour);
@@ -7634,8 +7632,14 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(colon, &sprite_clock_56, 0);
 	lv_obj_set_style_text_color(colon, lv_color_hex(C_TEXT), 0);
 	al_time_col(time, 1, &al_min);
-	al_ampm = button(time, "am", BUTTON_OTHER, al_ampm_clicked, NULL);
-	lv_obj_set_width(al_ampm, 64);
+	// am or pm, in words beside it (a tap swaps them)
+	al_ampm = lv_label_create(time);
+	lv_label_set_text(al_ampm, "am");
+	lv_obj_set_style_text_font(al_ampm, &lv_font_montserrat_28, 0);
+	lv_obj_set_style_text_color(al_ampm, lv_color_hex(C_TEXT), 0);
+	lv_obj_add_flag(al_ampm, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_ext_click_area(al_ampm, 16);
+	lv_obj_add_event_cb(al_ampm, al_ampm_clicked, LV_EVENT_CLICKED, NULL);
 	lv_obj_t *right = lv_obj_create(body);
 	lv_obj_remove_style_all(right);
 	lv_obj_set_size(right, 7 * AL_DAY_W + 6 * 6, LV_SIZE_CONTENT);
