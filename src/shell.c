@@ -7155,10 +7155,10 @@ static void build_shop(lv_obj_t *scr) {
 #define AL_CARD_SNOOZED_H 108
 #define AL_CARD_PAD 24
 #define AL_CARD_TEXT_X(h24) ((h24) ? 170 : 200) // its words, after the time (and am or pm)
-#define AL_DAY_W 46       // a day's button on the alarm's page
+#define AL_DAY_W BUTTON_H // a day's button on the alarm's page, square: as its - and + are
 #define AL_TIME_IN 12     // the alarm's time, left of the middle of its half by this
 #define AL_RIGHT_GAP 12   // between the rows of the alarm's page's right column
-#define AL_RIGHT_IN 16    // ... and the column, in from the page's right edge by this
+#define AL_RIGHT_IN 24    // ... and the column, in from the page's right edge by this
 #define AL_VOLUME_GAP 16  // more, over the alarm's volume
 #define AL_DIGIT_W 104    // the time's hours and minutes, each a column with a button above and below
 // the ring screen's, over the flip clock: its buttons under its pairs of flaps (each 2 x 150 + 14 wide, 56 apart)
@@ -7626,7 +7626,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_style_margin_top(time, lv_font_get_line_height(&lv_font_montserrat_14) + AL_RIGHT_GAP, 0);
 	lv_obj_set_flex_flow(time, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(time, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(time, 12, 0);
+	lv_obj_set_style_pad_column(time, 8, 0);
 	lv_obj_remove_flag(time, LV_OBJ_FLAG_SCROLLABLE);
 	al_time_col(time, 60, &al_hour);
 	lv_obj_t *colon = lv_label_create(time);
@@ -7635,7 +7635,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_set_style_text_color(colon, lv_color_hex(C_TEXT), 0);
 	al_time_col(time, 1, &al_min);
 	al_ampm = button(time, "am", BUTTON_OTHER, al_ampm_clicked, NULL);
-	lv_obj_set_width(al_ampm, 72);
+	lv_obj_set_width(al_ampm, 64);
 	lv_obj_t *right = lv_obj_create(body);
 	lv_obj_remove_style_all(right);
 	lv_obj_set_size(right, 7 * AL_DAY_W + 6 * 6, LV_SIZE_CONTENT);
@@ -7652,7 +7652,7 @@ static void build_alarm(lv_obj_t *scr) {
 	lv_obj_remove_flag(days, LV_OBJ_FLAG_SCROLLABLE);
 	for (int i = 0; i < 7; i++) {
 		lv_obj_t *b = al_days[i] = lv_button_create(days);
-		lv_obj_set_size(b, AL_DAY_W, AL_DAY_W + 10);
+		lv_obj_set_size(b, AL_DAY_W, AL_DAY_W);
 		lv_obj_set_style_bg_color(b, lv_color_hex(C_BUTTON_OTHER), 0);
 		lv_obj_set_style_bg_color(b, lv_color_hex(C_ACCENT), LV_STATE_CHECKED);
 		lv_obj_set_style_pad_all(b, 0, 0);
