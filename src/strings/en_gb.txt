@@ -702,7 +702,7 @@ recover.note = We've found damage on the internal memory, and the OpenFrame may 
 recover.button = Reinstall from a USB stick
 # Title, while we wait for a stick
 recover.insert = Insert a USB stick
-recover.insert.note = Use one of %d GB or more. If it was already plugged in, please take it out and put it back.
+recover.insert.note = Use one of %d GB or more. If it was already plugged in, please take it out, wait a few seconds and put it back.
 # (%d above is the smallest that will do, in GB: 2, or more for a big collection of photos)
 # A stick that didn't keep what was written to it, twice: it's not used again
 recover.rejected.note = That stick didn't keep what we wrote to it. Please remove it and use another stick.
