@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-## sprite-ping v26.12.4 (8th December 2026)
+## sprite-ping v26.12.5 (13th December 2026)
 ##  Tells openbeak.net that this OpenFrame is running: once after it starts (once its clock
 ##  is set), then every hour after that (sprite-ping.timer), so each unit has a minute of its
 ##  own and is due again an hour after it was last heard. It's how OpenBeak sees how many
@@ -21,7 +21,9 @@
 ##    openframe-scripts', the firmware package's, the kernel's (and the running kernel's build,
 ##    uname -v) and Debian's versions, the last time a new kernel didn't start and the
 ##    previous one was put back (openframe-scripts' of-kernel-check), how the firmware
-##    package's update of the firmware chip stands (fwstate, below), whether
+##    package's update of the firmware chip stands (fwstate, below), how the nightly check of the
+##    internal memory found it (storage, below) and which card it is (its maker's id, name and
+##    date, not its serial number), whether
 ##    it starts from internal memory or USB, its memory, free and total storage, swap in use,
 ##    how long it's been up, and whether it's a test unit (channel=testing, from
 ##    OF-BOOT/settings/test.txt) or not (release).
@@ -136,11 +138,39 @@ dmi() { cat "/sys/class/dmi/id/$1" 2>/dev/null; }
 mem() { awk -v k="$1:" '$1 == k { print int($2 / 1024) }' /proc/meminfo; }
 
 # What the root filesystem is on, from its device in sysfs (the sandbox has no /dev).
-case "$(readlink -f "/sys/dev/block/$(findmnt -n -r -o MAJ:MIN /)")" in
+ROOTSYS=$(readlink -f "/sys/dev/block/$(findmnt -n -r -o MAJ:MIN /)")
+case "$ROOTSYS" in
 	*/mmc*) BOOT=mmc ;;
 	*/usb*) BOOT=usb ;;
 	*) BOOT=other ;;
 esac
+# The internal memory, as the nightly check (openframe-scripts' verify, and of-update's judgement
+# of what it found) last saw it: ok; damaged, which the night's run mends; recover, damaged past
+# mending, so the owner's asked to reinstall from a USB stick; unchecked; or nothing before the
+# first check. STORAGEDETAIL is what's damaged.
+VERIFY=/var/lib/openframe-verify
+STORAGE="" STORAGEDETAIL=""
+if [ -s "$VERIFY/recovery" ]; then
+	STORAGE=recover
+	STORAGEDETAIL="$(sed -n 's/^why=//p' "$VERIFY/recovery"): $(sed -n 's/^detail=//p' "$VERIFY/recovery")"
+elif [ -s "$VERIFY/status" ]; then
+	META=$(sed -n 's/^metadata=//p' "$VERIFY/status")
+	PKGS=$(sed -n 's/^bad_packages=//p' "$VERIFY/status")
+	if [ "$META" = damaged ] || [ -n "$PKGS" ]; then
+		STORAGE=damaged
+		STORAGEDETAIL=$( { [ "$META" = damaged ] && sed -n 's/^metadata_detail=//p' "$VERIFY/status"; [ -n "$PKGS" ] && echo "packages: $PKGS"; } | paste -sd ';' -)
+	elif [ "$META" = ok ]; then STORAGE=ok
+	else STORAGE=unchecked
+	fi
+fi
+# Which card the root's on, when it's the internal memory: its maker's id, name and date (no serial)
+CARD=""
+if [ "$BOOT" = mmc ]; then
+	CD="${ROOTSYS%/*}/device"
+	[ -e "$CD/name" ] && CARD="$(cat "$CD/manfid" "$CD/name" "$CD/date" 2>/dev/null | paste -sd ' ' - | tr -s ' ')"
+fi
+# How making a stick to reinstall from stands, once the owner's started it (openframe-scripts' recover)
+RECOVERING=$(sed -n 's/^state=//p' /run/of-recover/state 2>/dev/null)
 read -r _ DISKSIZE _ DISKFREE _ < <(df -m --output=source,size,used,avail / | tail -1)
 SWAPSIZE=$(mem SwapTotal)
 SWAPUSED=$(( SWAPSIZE - $(mem SwapFree) ))
@@ -165,6 +195,10 @@ curl -fsS -G -o /dev/null "${TRIES[@]}" \
 	--data-urlencode "kfail=$(tail -n 1 /var/lib/openframe-scripts/kernel-failed 2>/dev/null)" \
 	--data-urlencode "debian=$(cat /etc/debian_version 2>/dev/null)" \
 	--data-urlencode "boot=$BOOT" \
+	--data-urlencode "storage=$STORAGE" \
+	--data-urlencode "storagedetail=${STORAGEDETAIL:0:200}" \
+	--data-urlencode "card=$CARD" \
+	--data-urlencode "recovering=$RECOVERING" \
 	--data-urlencode "ram=$(mem MemTotal)" \
 	--data-urlencode "disk=$DISKSIZE" \
 	--data-urlencode "free=$DISKFREE" \
