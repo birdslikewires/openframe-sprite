@@ -200,6 +200,7 @@ static lv_obj_t *sheet;               // the long-press sheet for one app
 static struct sprite_app *sheet_app;
 static void sheet_dismiss(void);
 static void dialog_close(void);
+static void rec_tick(lv_timer_t *t); // (reinstalling from a USB stick: every 2 s)
 
 // Touch calibration: crosses at these points, tapped in turn.
 #define CAL_N 9
@@ -1407,6 +1408,7 @@ static void build_bar(lv_obj_t *scr) {
 	clock_timer = lv_timer_create(update_clock, 1000, NULL);
 	update_clock(NULL);
 	lv_timer_create(update_net, 5000, NULL);
+	lv_timer_create(rec_tick, 2000, NULL);
 }
 
 /* ---- pages ---- */
@@ -2793,6 +2795,194 @@ static void reset_ask(lv_event_t *e) {
 				     STR_ERASE_ASK_NOTE, true);
 	dialog_button(card, STR_ERASE_ASK_BUTTON, BUTTON_DANGER, reset_sure, NULL);
 	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
+}
+
+/* ---- reinstalling from a USB stick (sprite-helper recover-start, openframe-scripts' recover) ---- */
+
+// openframe-scripts' of-update leaves RECOVERY_FLAG when the internal memory is damaged past mending,
+// and the OpenFrame mightn't start again: we ask the owner to reinstall it from a USB stick while it
+// still runs, and the question stays (there's nothing to put off: it's to be reinstalled). The
+// recover job says how it's going in RECOVER_STATE (state=, percent=, stick=, name=, why=), and its
+// dialog follows it.
+#define RECOVERY_FLAG "/var/lib/openframe-verify/recovery"
+#define RECOVER_STATE "/run/of-recover/state"
+#define RECOVER_IDLE_MS 120000 // an app in front, left alone this long: home, for the question
+static lv_obj_t *rec_bd;          // our dialog's backdrop, while it's the one open
+static char rec_shown[16];        // the job's state it shows ("" for the question, "failed" for a failure)
+static lv_obj_t *rec_body;        // its note, which the percentage changes
+static bool rec_busy;             // recover-start or recover-cancel asked, not answered yet
+
+static bool rec_open(void) { return rec_bd && rec_bd == dialog_backdrop; }
+// the insert dialog's the one up (waiting, small or found)
+static bool rec_insert_shown(void) {
+	return !strcmp(rec_shown, "waiting") || !strcmp(rec_shown, "small") || !strcmp(rec_shown, "found");
+}
+
+// A state the job is still in (not failed, cancelled or gone)
+static bool rec_active(const char *st) {
+	return !strcmp(st, "waiting") || !strcmp(st, "small") || !strcmp(st, "found") || !strcmp(st, "downloading") ||
+	       !strcmp(st, "checking") || !strcmp(st, "copying") || !strcmp(st, "restarting");
+}
+
+static void rec_close(void) {
+	if (rec_open()) dialog_close();
+	rec_bd = rec_body = NULL;
+}
+
+static lv_obj_t *rec_dialog(const char *title, const char *body, const char *shown) {
+	rec_close();
+	lv_obj_t *card = dialog_open(NULL, title, body, false);
+	rec_bd = dialog_backdrop;
+	rec_body = lv_obj_get_child(card, 1);
+	snprintf(rec_shown, sizeof rec_shown, "%s", shown);
+	return card;
+}
+
+static void rec_start_cb(lv_event_t *e);
+
+static void rec_failed(const char *body) {
+	lv_obj_t *card = rec_dialog(STR_RECOVER_FAILED, body, "failed");
+	dialog_button(card, STR_RECOVER_RETRY, BUTTON_MAIN, rec_start_cb, NULL);
+}
+
+// The question, with its one answer
+static void rec_ask(void) {
+	lv_obj_t *card = rec_dialog(STR_RECOVER_TITLE, STR_RECOVER_NOTE, "");
+	dialog_button(card, STR_RECOVER_BUTTON, BUTTON_MAIN, rec_start_cb, NULL);
+}
+
+static void rec_cancelled(char *reply, void *data) {
+	rec_busy = false;
+	rec_ask();
+}
+
+static void rec_cancel_cb(lv_event_t *e) {
+	rec_close();
+	rec_busy = true; // (the helper answers once the job's stopped)
+	helper_request("recover-cancel\n", rec_cancelled, NULL);
+}
+
+static void rec_started(char *reply, void *data) {
+	rec_busy = false;
+	const char *st = helper_reply_status(reply);
+	if (strcmp(st, "ok")) rec_failed(reason_text(st));
+}
+
+static lv_obj_t *rec_erase;       // the insert dialog's red button, greyed out till a stick's in
+static bool rec_went;             // it's been pressed: greyed out till the job moves on
+
+static void rec_go_done(char *reply, void *data) {
+	rec_busy = false;
+	const char *st = helper_reply_status(reply);
+	if (strcmp(st, "ok")) rec_failed(reason_text(st));
+}
+
+static void rec_go_cb(lv_event_t *e) {
+	lv_obj_add_state(rec_erase, LV_STATE_DISABLED); // (once)
+	rec_went = true;
+	rec_busy = true;
+	helper_request("recover-go\n", rec_go_done, NULL);
+}
+
+// Waiting for a stick (waiting, small, found: the one dialog, its note and button following the job)
+static void rec_insert(const char *shown) {
+	lv_obj_t *card = rec_dialog(STR_RECOVER_INSERT, STR_RECOVER_INSERT_NOTE, shown);
+	rec_erase = dialog_button(card, STR_RECOVER_ERASE, BUTTON_DANGER, rec_go_cb, NULL);
+	lv_obj_add_state(rec_erase, LV_STATE_DISABLED);
+	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, rec_cancel_cb, NULL);
+}
+
+static void rec_start_cb(lv_event_t *e) {
+	// the stick's question at once: the helper starts the job with it
+	rec_went = false;
+	rec_insert("waiting");
+	rec_busy = true;
+	helper_request("recover-start\n", rec_started, NULL);
+}
+
+// The job's state, from RECOVER_STATE: false if there's none
+static char rec_name[64];         // the stick found: its maker and model
+static bool rec_read(char *state, size_t n, int *percent, int *stick, char *why, size_t wn) {
+	FILE *f = fopen(RECOVER_STATE, "r");
+	if (!f) return false;
+	char l[64];
+	*state = *why = rec_name[0] = 0;
+	*percent = *stick = 0;
+	while (fgets(l, sizeof l, f)) {
+		l[strcspn(l, "\n")] = 0;
+		if (!strncmp(l, "state=", 6)) snprintf(state, n, "%s", l + 6);
+		else if (!strncmp(l, "percent=", 8)) *percent = atoi(l + 8);
+		else if (!strncmp(l, "stick=", 6)) *stick = atoi(l + 6);
+		else if (!strncmp(l, "why=", 4)) snprintf(why, wn, "%s", l + 4);
+		else if (!strncmp(l, "name=", 5)) snprintf(rec_name, sizeof rec_name, "%s", l + 5);
+	}
+	fclose(f);
+	return *state != 0;
+}
+
+// The dialog for the job's state, made again only as the state changes
+static void rec_show(const char *state, int percent, int stick, const char *why) {
+	static char note[200];
+	if (!strcmp(state, "failed")) {
+		rec_failed(!strcmp(why, "network") ? STR_RECOVER_FAILED_NETWORK :
+			   !strcmp(why, "copy") ? STR_RECOVER_FAILED_COPY : STR_RECOVER_FAILED_STICK);
+		return;
+	}
+	if (!strcmp(state, "waiting") || !strcmp(state, "small") || !strcmp(state, "found")) {
+		if (!rec_open() || !rec_insert_shown()) rec_insert(state);
+		snprintf(rec_shown, sizeof rec_shown, "%s", state);
+		if (!strcmp(state, "found"))
+			snprintf(note, sizeof note, STR_RECOVER_FOUND_NOTE, rec_name[0] ? rec_name : STR_RECOVER_FOUND_UNNAMED, stick / 1000.0);
+		else if (!strcmp(state, "small")) snprintf(note, sizeof note, STR_RECOVER_SMALL_NOTE, stick);
+		else snprintf(note, sizeof note, "%s", STR_RECOVER_INSERT_NOTE);
+		if (strcmp(lv_label_get_text(rec_body), note)) lv_label_set_text(rec_body, note);
+		if (strcmp(state, "found")) rec_went = false; // (taken out: a stick put in again needs pressing again)
+		if (!strcmp(state, "found") && !rec_went) lv_obj_remove_state(rec_erase, LV_STATE_DISABLED);
+		else lv_obj_add_state(rec_erase, LV_STATE_DISABLED);
+		return;
+	}
+	if (!strcmp(state, "downloading")) snprintf(note, sizeof note, STR_RECOVER_DOWNLOADING_NOTE, percent);
+	if (rec_open() && !strcmp(rec_shown, state)) {
+		if (rec_body && !strcmp(state, "downloading")) lv_label_set_text(rec_body, note);
+		return;
+	}
+	const char *title = STR_RECOVER_DOWNLOADING, *body = note;
+	bool cancel = true;
+	if (!strcmp(state, "downloading")) ;
+	else if (!strcmp(state, "checking")) title = STR_RECOVER_CHECKING, body = STR_RECOVER_KEEP_IN, cancel = false;
+	else if (!strcmp(state, "copying")) title = STR_RECOVER_COPYING, body = STR_RECOVER_KEEP_IN, cancel = false;
+	else if (!strcmp(state, "restarting")) title = STR_RECOVER_RESTARTING, body = STR_RECOVER_RESTARTING_NOTE, cancel = false;
+	lv_obj_t *card = rec_dialog(title, body, state);
+	if (cancel) dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, rec_cancel_cb, NULL);
+}
+
+// Every 2 s: a running job's dialog follows it (even after Sprite's restarted), and says if it
+// fails; otherwise, with the flag there, the question, once nothing else is in the way (an alarm,
+// another dialog, the screensaver, the screen off; an app in front till it's been left alone)
+static void rec_tick(lv_timer_t *t) {
+	if (rec_busy || ring_up) return;
+	char state[64] = "", why[64] = "";
+	int percent = 0, stick = 0;
+	rec_read(state, sizeof state, &percent, &stick, why, sizeof why);
+	bool following = rec_open() && rec_active(rec_shown);
+	if (rec_active(state)) { rec_show(state, percent, stick, why); return; }
+	if (following) {
+		// the job's ended: as it failed, or (stopped some other way) the question again
+		if (!strcmp(state, "failed")) rec_show(state, percent, stick, why);
+		else rec_ask();
+		return;
+	}
+	if (rec_open() && !rec_shown[0] && access(RECOVERY_FLAG, F_OK)) { rec_close(); return; } // (asked no more: the check found nothing damaged after all)
+	if (rec_open() || access(RECOVERY_FLAG, F_OK)) return;
+	if (dialog_backdrop || unseen()) return;
+	if (bar_app || !visible) {
+		// an app in front: home, once it's been left alone a while (not from under the owner's finger)
+		uint64_t idle = sprite_idle_ms();
+		if (!idle) idle = lv_tick_get(); // (not touched since Sprite started)
+		if (idle >= RECOVER_IDLE_MS) sprite_go_home();
+		return;
+	}
+	rec_ask();
 }
 
 static void after_update_cb(lv_event_t *e) {

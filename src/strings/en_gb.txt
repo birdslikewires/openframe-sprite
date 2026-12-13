@@ -687,6 +687,45 @@ erase.erasing.note = This takes a few minutes, and then the OpenFrame restarts b
 # Title
 erase.failed = The OpenFrame wasn't erased
 
+
+## Reinstalling from a USB stick
+# Asked when the nightly check finds damage on the internal memory that can't be mended, so the OpenFrame may not start again. It stays up: there's no putting it off.
+
+# Title
+recover.title = This OpenFrame needs reinstalling
+recover.note = We've found damage on the internal memory, and the OpenFrame may not start again. Please don't switch off!\n\nInsert a USB stick of 2 GB or more and we'll reinstall from it, keeping your photos and settings. Everything on the stick will be erased.
+# Button
+recover.button = Reinstall from a USB stick
+# Title, while it waits for a stick
+recover.insert = Insert a USB stick
+recover.insert.note = Use one of 2 GB or more. A drive that was already plugged in won't be used.
+# A stick that's too small went in. %d is its size in MB
+recover.small.note = This stick holds %d MB. Please use one of 2 GB or more.
+# A stick that'll do is in. %s is its maker and model, %.1f its size
+recover.found.note = Found %s (%.1f GB). Everything on it will be erased.
+# For %s above, when the stick doesn't say what it is
+recover.found.unnamed = a USB stick
+# Button, red: greyed out until a stick is put in
+recover.erase = Erase stick and reinstall
+# Title, and what's under it. %d is how much is written; %% is a percent sign
+recover.downloading = Downloading the system...
+recover.downloading.note = %d%% written to the stick. Please don't take it out.
+# Titles
+recover.checking = Checking the stick...
+recover.copying = Copying your photos and settings...
+# Under both
+recover.keep_in = Please don't take the stick out.
+# Title, and what's under it, as the OpenFrame restarts from the stick
+recover.restarting = Restarting from the stick...
+recover.restarting.note = We'll reinstall the system from the stick, put your photos and settings back, and then switch off. Please don't power off!
+# Title, and why
+recover.failed = The stick isn't ready
+recover.failed.network = We couldn't download the system. Please check the network, and try again.
+recover.failed.stick = We couldn't write to the stick. Please try again, or use another stick.
+recover.failed.copy = We couldn't copy your photos and settings to the stick. Please try again, or use another stick.
+# Button
+recover.retry = Try again
+
 # Heading, under Erase
 info.head = INFORMATION
 # Under it, what sprite-ping sends
@@ -867,6 +906,8 @@ helper.brightness_needs_update = This system's brightness limits can't be change
 helper.brightness_not_saved = The brightness settings couldn't be saved.
 helper.erase_needs_update = This system can't be erased from here until it's updated.
 helper.erase_not_started = The erase didn't start.
+helper.recover_needs_update = This system can't make a USB stick until it's updated.
+helper.recover_not_started = We couldn't start making the stick.
 helper.cant_wait = Couldn't wait for the update.
 helper.shop_busy = The Shop is already installing or removing something. Try again once it's finished.
 helper.shop_offline = The Shop couldn't be reached. Check that the OpenFrame is connected to the internet.

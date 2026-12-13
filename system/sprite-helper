@@ -34,6 +34,9 @@
 ##    after-update <what>   reboot or poweroff once the update being installed has finished
 ##    splash-done           end the boot splash, leaving its picture on the screen, once Sprite has drawn over it (plymouth quit --retain-splash)
 ##    factory-reset         erase the OpenFrame for its next owner and restart it (openframe-scripts' of-reset --yes), answering at once: it carries on by itself, as a service of its own, while Sprite waits
+##    recover-start         reinstall from a USB stick: openframe-scripts' recover, as a service of its own (of-recover), answering at once; it says how it's going in /run/of-recover/state (state=waiting at once, so Sprite's dialog has it from the start), and restarts the OpenFrame from the stick when it's ready
+##    recover-go            the owner's go-ahead to erase the stick it's found (state=found) and write the system onto it
+##    recover-cancel        stop it, answering once it's stopped
 ##    shop-refresh          the Shop's list of apps, fetched again from apps.openbeak.net
 ##    shop-install <id>     install app <id> (its package, ofapp-<id>) from the Shop, answering once it's started: it carries on as the sprite-shop job, and says how it's going in /run/sprite-shop/status (see The Shop, below)
 ##    shop-remove <id>      remove app <id>, what only it needed, and what it kept, the same way
@@ -1027,6 +1030,23 @@ case "$CMD" in
 		[ -x /usr/local/sbin/of-reset ] || answer "error: helper.erase_needs_update"
 		systemd-run --no-block --quiet --collect --unit=of-reset /usr/local/sbin/of-reset --yes >/dev/null 2>&1 ||
 			answer "error: helper.erase_not_started"
+		answer ok
+		;;
+	recover-start)
+		[ -x /usr/lib/openframe/recover ] || answer "error: helper.recover_needs_update"
+		systemctl --quiet is-active of-recover.service && answer ok
+		mkdir -p /run/of-recover && echo state=waiting > /run/of-recover/state.new && mv -f /run/of-recover/state.new /run/of-recover/state
+		systemd-run --no-block --quiet --collect --unit=of-recover /usr/lib/openframe/recover run >/dev/null 2>&1 ||
+			{ rm -f /run/of-recover/state; answer "error: helper.recover_not_started"; }
+		answer ok
+		;;
+	recover-go)
+		systemctl --quiet is-active of-recover.service || answer "error: helper.recover_not_started"
+		touch /run/of-recover/go || answer "error: helper.recover_not_started"
+		answer ok
+		;;
+	recover-cancel)
+		systemctl stop of-recover.service 2>/dev/null
 		answer ok
 		;;
 	shop-refresh)
