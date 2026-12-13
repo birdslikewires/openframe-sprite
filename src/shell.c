@@ -201,6 +201,8 @@ static struct sprite_app *sheet_app;
 static void sheet_dismiss(void);
 static void dialog_close(void);
 static void rec_tick(lv_timer_t *t); // (reinstalling from a USB stick: every 2 s)
+static bool rec_wifi;                // the Wi-Fi screens are open from the reinstall's dialog, and nowhere else
+static void rec_wifi_end(void);
 
 // Touch calibration: crosses at these points, tapped in turn.
 #define CAL_N 9
@@ -1459,6 +1461,8 @@ static void show_page(lv_obj_t *page) {
 			  page == page_wifi || page == page_entry ? STR_TITLE_WIFI : "");
 	lv_label_set_text(bar_title, page_title);
 	update_dots();
+	// (the reinstall's Wi-Fi, left for anywhere else: its dialog again, straight away)
+	if (rec_wifi && page != page_wifi && page != page_entry) rec_wifi_end();
 }
 
 static void toast_expire(lv_timer_t *t) {
@@ -2807,29 +2811,53 @@ static void reset_ask(lv_event_t *e) {
 #define RECOVERY_FLAG "/var/lib/openframe-verify/recovery"
 #define RECOVERY_FLAG_RUN "/run/openframe-verify/recovery" // (where it is if the root wouldn't take it)
 #define RECOVER_STATE "/run/of-recover/state"
+#define RECOVER_PID "/run/of-recover/pid"   // the job's, while it runs
+#define RECOVER_BUSY_MS 30000                // a helper answer not back in this long: not waited for
 #define RECOVER_IDLE_MS 120000 // an app in front, left alone this long: home, for the question
 static lv_obj_t *rec_bd;          // our dialog's backdrop, while it's the one open
 static char rec_shown[16];        // the job's state it shows ("" for the question, "failed" for a failure)
 static lv_obj_t *rec_body;        // its note
 static lv_obj_t *rec_bar;         // while downloading and checking: how far it's got
 static bool rec_busy;             // recover-start or recover-go asked, not answered yet
+static int rec_min = 2;           // the smallest stick that will do, in GB
+static uint32_t rec_busy_at;      // when
+static lv_obj_t *rec_erase;       // the insert dialog's red button, greyed out till a stick's in
 
 static bool rec_open(void) { return rec_bd && rec_bd == dialog_backdrop; }
 static bool rec_flagged(void) { return !access(RECOVERY_FLAG, F_OK) || !access(RECOVERY_FLAG_RUN, F_OK); }
-// the insert dialog's the one up (waiting, small or found)
-static bool rec_insert_shown(void) {
-	return !strcmp(rec_shown, "waiting") || !strcmp(rec_shown, "small") || !strcmp(rec_shown, "found");
+// the insert dialog's states (waiting, small, found, or rejected: a stick that failed, to be swapped)
+static bool rec_insert_state(const char *st) {
+	return !strcmp(st, "waiting") || !strcmp(st, "small") || !strcmp(st, "found") || !strcmp(st, "rejected");
 }
+static bool rec_insert_shown(void) { return rec_insert_state(rec_shown); }
 
 // A state the job is still in (not failed, cancelled or gone)
 static bool rec_active(const char *st) {
-	return !strcmp(st, "waiting") || !strcmp(st, "small") || !strcmp(st, "found") || !strcmp(st, "downloading") ||
-	       !strcmp(st, "checking") || !strcmp(st, "copying") || !strcmp(st, "restarting");
+	return rec_insert_state(st) || !strcmp(st, "downloading") || !strcmp(st, "checking") || !strcmp(st, "copying") ||
+	       !strcmp(st, "offline") || !strcmp(st, "restarting");
 }
+
+// The job still running: its pid alive (only just started, before it's written one: its state's new)
+static bool rec_alive(void) {
+	FILE *f = fopen(RECOVER_PID, "r");
+	if (!f) {
+		struct stat st;
+		return !stat(RECOVER_STATE, &st) && time(NULL) - st.st_mtime < 30;
+	}
+	int pid = 0;
+	if (fscanf(f, "%d", &pid) != 1) pid = 0;
+	fclose(f);
+	char p[32];
+	snprintf(p, sizeof p, "/proc/%d", pid);
+	return pid > 0 && !access(p, F_OK);
+}
+
+// (the dialog closed by anything else, Sprite's tidying as it goes out of sight, say: forgotten)
+static void rec_bd_deleted(lv_event_t *e) { rec_bd = rec_body = rec_bar = rec_erase = NULL; }
 
 static void rec_close(void) {
 	if (rec_open()) dialog_close();
-	rec_bd = rec_body = rec_bar = NULL;
+	rec_bd = rec_body = rec_bar = rec_erase = NULL;
 }
 
 static lv_obj_t *rec_dialog(const char *title, const char *body, const char *shown) {
@@ -2838,6 +2866,7 @@ static lv_obj_t *rec_dialog(const char *title, const char *body, const char *sho
 	// (wider than most, the same at every step: "Writing to the stick, please don't remove it." on one line)
 	lv_obj_set_width(card, 500);
 	rec_bd = dialog_backdrop;
+	lv_obj_add_event_cb(rec_bd, rec_bd_deleted, LV_EVENT_DELETE, NULL);
 	rec_body = lv_obj_get_child(card, 1);
 	snprintf(rec_shown, sizeof rec_shown, "%s", shown);
 	return card;
@@ -2856,13 +2885,14 @@ static void rec_ask(void) {
 	dialog_button(card, STR_RECOVER_BUTTON, BUTTON_MAIN, rec_start_cb, NULL);
 }
 
+static void rec_set_busy(void) { rec_busy = true; rec_busy_at = lv_tick_get(); }
+
 static void rec_started(char *reply, void *data) {
 	rec_busy = false;
 	const char *st = helper_reply_status(reply);
 	if (strcmp(st, "ok")) rec_failed(reason_text(st));
 }
 
-static lv_obj_t *rec_erase;       // the insert dialog's red button, greyed out till a stick's in
 static bool rec_went;             // it's been pressed: greyed out till the job moves on
 
 static void rec_go_done(char *reply, void *data) {
@@ -2877,7 +2907,7 @@ static void rec_go_cb(lv_event_t *e) {
 	lv_obj_add_state(rec_erase, LV_STATE_DISABLED); // (once)
 	rec_went = true;
 	snprintf(rec_went_for, sizeof rec_went_for, "%s", rec_token);
-	rec_busy = true;
+	rec_set_busy();
 	char req[96];
 	snprintf(req, sizeof req, "recover-go %s\n", rec_token); // (the stick shown: not one swapped in since)
 	helper_request(req, rec_go_done, NULL);
@@ -2885,7 +2915,9 @@ static void rec_go_cb(lv_event_t *e) {
 
 // Waiting for a stick (waiting, small, found: the one dialog, its note and button following the job)
 static void rec_insert(const char *shown) {
-	lv_obj_t *card = rec_dialog(STR_RECOVER_INSERT, STR_RECOVER_INSERT_NOTE, shown);
+	static char note[160];
+	snprintf(note, sizeof note, STR_RECOVER_INSERT_NOTE, rec_min); // (then the job's: rec_show)
+	lv_obj_t *card = rec_dialog(STR_RECOVER_INSERT, note, shown);
 	rec_erase = dialog_button(card, STR_RECOVER_ERASE, BUTTON_DANGER, rec_go_cb, NULL);
 	// greyed out from the start: no fade into it (the theme's, which showed it red for a moment),
 	// by a transition of no time for the colours it fades (never NULL: LVGL reads its list)
@@ -2900,8 +2932,31 @@ static void rec_start_cb(lv_event_t *e) {
 	// the stick's question at once: the helper starts the job with it
 	rec_went = false;
 	rec_insert("waiting");
-	rec_busy = true;
+	rec_set_busy();
 	helper_request("recover-start\n", rec_started, NULL);
+}
+
+// While the network's away: look again now (Try again), or the Wi-Fi screens, on their own
+static void rec_retry_done(char *reply, void *data) { rec_busy = false; }
+static void rec_noop(char *reply, void *data) {}
+static void rec_retry_cb(lv_event_t *e) {
+	rec_set_busy();
+	helper_request("recover-retry\n", rec_retry_done, NULL);
+}
+static lv_obj_t *wifi_back_label;  // the Wi-Fi screen's back button's text: "Back" while it's the reinstall's
+static void wifi_choose_clicked(lv_event_t *e);
+static void rec_wifi_cb(lv_event_t *e) {
+	rec_close();
+	rec_wifi = true;
+	if (wifi_back_label) lv_label_set_text(wifi_back_label, STR_BACK_REINSTALL);
+	wifi_choose_clicked(NULL);
+}
+static void rec_wifi_end_async(void *data) { rec_tick(NULL); }
+static void rec_wifi_end(void) {
+	rec_wifi = false;
+	if (wifi_back_label) lv_label_set_text(wifi_back_label, STR_BACK_SETTINGS);
+	if (showing(page_wifi) || showing(page_entry)) show_page(page_home);
+	lv_async_call(rec_wifi_end_async, NULL); // (the dialog again now, not in two seconds)
 }
 
 // The job's state, from RECOVER_STATE: false if there's none
@@ -2923,6 +2978,7 @@ static bool rec_read(char *state, size_t n, int *percent, int *stick, char *why,
 		else if (!strncmp(l, "name=", 5)) snprintf(rec_name, sizeof rec_name, "%s", l + 5);
 		else if (!strncmp(l, "token=", 6)) snprintf(rec_token, sizeof rec_token, "%s", l + 6);
 		else if (!strcmp(l, "gone=1")) rec_gone = true;
+		else if (!strncmp(l, "min=", 4) && atoi(l + 4) > 0) rec_min = atoi(l + 4);
 	}
 	fclose(f);
 	return *state != 0;
@@ -2932,17 +2988,25 @@ static bool rec_read(char *state, size_t n, int *percent, int *stick, char *why,
 static void rec_show(const char *state, int percent, int stick, const char *why) {
 	static char note[200];
 	if (!strcmp(state, "failed")) {
-		rec_failed(!strcmp(why, "network") ? STR_RECOVER_FAILED_NETWORK :
-			   !strcmp(why, "copy") ? STR_RECOVER_FAILED_COPY : STR_RECOVER_FAILED_STICK);
+		rec_failed(!strcmp(why, "copy") ? STR_RECOVER_FAILED_COPY : !strcmp(why, "stopped") ? STR_RECOVER_FAILED_STOPPED :
+			   STR_RECOVER_FAILED_STICK);
 		return;
 	}
-	if (!strcmp(state, "waiting") || !strcmp(state, "small") || !strcmp(state, "found")) {
+	if (!strcmp(state, "offline")) {
+		if (rec_open() && !strcmp(rec_shown, "offline")) return;
+		lv_obj_t *card = rec_dialog(STR_RECOVER_OFFLINE, STR_RECOVER_OFFLINE_NOTE, "offline");
+		dialog_button(card, STR_RECOVER_RETRY, BUTTON_MAIN, rec_retry_cb, NULL);
+		dialog_button(card, STR_RECOVER_WIFI, BUTTON_OTHER, rec_wifi_cb, NULL);
+		return;
+	}
+	if (rec_insert_state(state)) {
 		if (!rec_open() || !rec_insert_shown()) rec_insert(state);
 		snprintf(rec_shown, sizeof rec_shown, "%s", state);
 		if (!strcmp(state, "found"))
 			snprintf(note, sizeof note, STR_RECOVER_FOUND_NOTE, rec_name[0] ? rec_name : STR_RECOVER_FOUND_UNNAMED, stick / 1000.0);
-		else if (!strcmp(state, "small")) snprintf(note, sizeof note, STR_RECOVER_SMALL_NOTE, stick);
-		else snprintf(note, sizeof note, "%s", STR_RECOVER_INSERT_NOTE);
+		else if (!strcmp(state, "small")) snprintf(note, sizeof note, STR_RECOVER_SMALL_NOTE, stick, rec_min);
+		else if (!strcmp(state, "rejected")) snprintf(note, sizeof note, "%s", STR_RECOVER_REJECTED_NOTE);
+		else snprintf(note, sizeof note, STR_RECOVER_INSERT_NOTE, rec_min);
 		if (strcmp(lv_label_get_text(rec_body), note)) lv_label_set_text(rec_body, note);
 		// (taken out, or another stick in its place: that needs pressing again)
 		if (strcmp(state, "found") || strcmp(rec_token, rec_went_for)) rec_went = false;
@@ -2985,10 +3049,32 @@ static void rec_show(const char *state, int percent, int stick, const char *why)
 // fails; otherwise, with the flag there, the question, once nothing else is in the way (an alarm,
 // another dialog, the screensaver, the screen off; an app in front till it's been left alone)
 static void rec_tick(lv_timer_t *t) {
+	// (a helper that never answers isn't waited on for ever: the job's state is what counts)
+	if (rec_busy && lv_tick_elaps(rec_busy_at) > RECOVER_BUSY_MS) rec_busy = false;
 	if (rec_busy || ring_up) return;
 	char state[64] = "", why[64] = "";
 	int percent = 0, stick = 0;
 	rec_read(state, sizeof state, &percent, &stick, why, sizeof why);
+	// A job that's gone without saying so (killed, or unable to run on the damaged memory): failed,
+	// so the owner can try again, never a dialog that waits for ever
+	if (rec_active(state) && strcmp(state, "restarting") && !rec_alive()) {
+		snprintf(state, sizeof state, "failed");
+		snprintf(why, sizeof why, "stopped");
+	}
+	// The Wi-Fi screens, opened from the reinstall while the network's away: left alone while they're
+	// in front and it's still away; otherwise its dialog again
+	if (rec_wifi) {
+		if ((showing(page_wifi) || showing(page_entry)) && !strcmp(state, "offline")) return;
+		rec_wifi_end();
+		return;
+	}
+	// The request taken back (the next check found nothing past mending) before anything's been
+	// written: the job stopped and its dialog closed (never opened again as it stops)
+	if (!rec_flagged() && (rec_insert_state(state) || !strcmp(state, "offline") || !strcmp(state, "failed"))) {
+		if (strcmp(state, "failed")) helper_request("recover-cancel\n", rec_noop, NULL);
+		if (rec_open()) rec_close();
+		return;
+	}
 	bool following = rec_open() && rec_active(rec_shown);
 	// (not over another dialog of the owner's, a Wi-Fi password, say: once it's closed)
 	if (dialog_backdrop && !rec_open()) return;
@@ -3835,6 +3921,7 @@ static void wifi_choose_clicked(lv_event_t *e) {
 }
 
 static void wifi_back_clicked(lv_event_t *e) {
+	if (rec_wifi) { rec_wifi_end(); return; }
 	show_page(page_settings);
 	refresh_settings(NULL);
 }
@@ -3843,7 +3930,7 @@ static void build_wifi(lv_obj_t *scr) {
 	page_wifi = list_page(scr);
 	lv_obj_t *br = button_row(page_wifi);
 	lv_obj_set_style_translate_x(br, BACK_X - CONTENT_X, 0); // the back button's place (BACK_X)
-	back_button(br, STR_BACK_SETTINGS, wifi_back_clicked, NULL);
+	wifi_back_label = lv_obj_get_child(back_button(br, STR_BACK_SETTINGS, wifi_back_clicked, NULL), 0);
 	wifi_rescan = button(br, LV_SYMBOL_REFRESH "  " STR_WIFI_LOOK_AGAIN, BUTTON_OTHER, wifi_rescan_clicked, NULL);
 	section(page_wifi, STR_WIFI_HEAD_NETWORKS);
 	wifi_note = lv_label_create(page_wifi);

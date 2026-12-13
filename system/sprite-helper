@@ -36,6 +36,7 @@
 ##    factory-reset         erase the OpenFrame for its next owner and restart it (openframe-scripts' of-reset --yes), answering at once: it carries on by itself, as a service of its own, while Sprite waits
 ##    recover-start         reinstall from a USB stick: openframe-scripts' recover, as a service of its own (of-recover), answering at once; it says how it's going in /run/of-recover/state (state=waiting at once, so Sprite's dialog has it from the start), and restarts the OpenFrame from the stick when it's ready
 ##    recover-go <token>    the owner's go-ahead to erase the stick it's found (state=found, with that token: the stick the owner saw named, in the same socket) and write the system onto it
+##    recover-retry         look for the network again now, while the job waits for it (state=offline)
 ##    recover-cancel        stop it, answering once it's stopped
 ##    shop-refresh          the Shop's list of apps, fetched again from apps.openbeak.net
 ##    shop-install <id>     install app <id> (its package, ofapp-<id>) from the Shop, answering once it's started: it carries on as the sprite-shop job, and says how it's going in /run/sprite-shop/status (see The Shop, below)
@@ -1035,7 +1036,9 @@ case "$CMD" in
 	recover-start)
 		[ -x /usr/lib/openframe/recover ] || answer "error: helper.recover_needs_update"
 		systemctl --quiet is-active of-recover.service && answer ok
-		mkdir -p /run/of-recover && echo state=waiting > /run/of-recover/state.new && mv -f /run/of-recover/state.new /run/of-recover/state
+		# (only once the nightly check has asked for it: nothing erases a stick otherwise)
+		[ -e /var/lib/openframe-verify/recovery ] || [ -e /run/openframe-verify/recovery ] || answer "error: helper.recover_not_asked"
+		mkdir -p /run/of-recover && rm -f /run/of-recover/pid && echo state=waiting > /run/of-recover/state.new && mv -f /run/of-recover/state.new /run/of-recover/state
 		systemd-run --no-block --quiet --collect --unit=of-recover /usr/lib/openframe/recover run >/dev/null 2>&1 ||
 			{ rm -f /run/of-recover/state; answer "error: helper.recover_not_started"; }
 		answer ok
@@ -1044,6 +1047,11 @@ case "$CMD" in
 		systemctl --quiet is-active of-recover.service || answer "error: helper.recover_not_started"
 		[[ "$ARG" =~ ^[0-9a-f]{12}$ ]] || answer "error: helper.recover_not_started"
 		echo "$ARG" > /run/of-recover/go || answer "error: helper.recover_not_started"
+		answer ok
+		;;
+	recover-retry)
+		# (the network looked for again now, while the job waits for it)
+		systemctl --quiet is-active of-recover.service && touch /run/of-recover/retry
 		answer ok
 		;;
 	recover-cancel)

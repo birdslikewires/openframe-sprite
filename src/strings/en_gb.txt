@@ -54,6 +54,8 @@ back.home = Home
 back.settings = Settings
 # The back button to the Wi-Fi networks
 back.wifi = Wi-Fi
+# The Wi-Fi networks' back button, when they're opened from the reinstall's dialog
+back.reinstall = Back
 # The Shop, in the bar
 title.shop = Shop
 # The back button from an app's page to the Shop
@@ -695,37 +697,44 @@ erase.failed = The OpenFrame wasn't erased
 
 # Title
 recover.title = This OpenFrame needs reinstalling
-recover.note = We've found damage on the internal memory, and the OpenFrame may not start again. Please don't switch off!\n\nInsert a USB stick of 2 GB or more and we'll reinstall from it, keeping your photos and settings. Everything on the stick will be erased.
+recover.note = We've found damage on the internal memory, and the OpenFrame may not start again. Please don't switch off!\n\nInsert a USB stick and we'll reinstall from it, keeping your photos and settings. Everything on the stick will be erased.
 # Button
 recover.button = Reinstall from a USB stick
 # Title, while it waits for a stick
 recover.insert = Insert a USB stick
-recover.insert.note = Use one of 2 GB or more. A drive that was already plugged in won't be used.
-# A stick that's too small went in. %d is its size in MB
-recover.small.note = This stick holds %d MB. Please use one of 2 GB or more.
+recover.insert.note = Use one of %d GB or more. A stick that was already plugged in won't be used.
+# (%d above is the smallest that will do, in GB: 2, or more for a big collection of photos)
+# A stick that didn't keep what was written to it, twice: it's not used again
+recover.rejected.note = That stick didn't keep what we wrote to it. Please remove it, and insert a different one.
+# A stick that's too small went in. %d is its size in MB, then the smallest that will do, in GB
+recover.small.note = This stick holds %d MB. Please use one of %d GB or more.
 # A stick that'll do is in. %s is its maker and model, %.1f its size
 recover.found.note = Found %s (%.1f GB). Everything on it will be erased.
 # For %s above, when the stick doesn't say what it is
 recover.found.unnamed = a USB stick
 # Button, red: greyed out until a stick is put in
 recover.erase = Erase stick and reinstall
-# Title, and what's under it. %d is how much is written; %% is a percent sign
+# Title, and what's under it
 recover.downloading = Downloading the system...
 recover.downloading.note = Writing to the stick, please don't remove it.
 # Titles
 recover.checking = Checking the stick...
 recover.copying = Copying your photos and settings...
 # Under both
-recover.keep_in = Please don't take the stick out.
-# Title, and what's under it, as the OpenFrame restarts from the stick
+recover.keep_in = Please don't remove the stick.
+# Title, as the OpenFrame restarts from the stick
 recover.restarting = Restarting from the stick...
 # Title, and why
 recover.failed = The stick isn't ready
-recover.failed.network = We couldn't download the system. Please check the network, and try again.
+recover.failed.stopped = We couldn't finish making the stick. Please try again.
 recover.failed.stick = We couldn't write to the stick. Please try again, or use another stick.
 recover.failed.copy = We couldn't copy your photos and settings to the stick. Please try again, or use another stick.
 # Button
 recover.retry = Try again
+# Title, what's under it, and its other button, while the network's away (we carry on as it comes back)
+recover.offline = Waiting for the network...
+recover.offline.note = We'll carry on as soon as the OpenFrame is back online. If you've just turned your router back on or plugged in a cable, tap Try again.
+recover.wifi = Wi-Fi
 
 # Heading, under Erase
 info.head = INFORMATION
@@ -772,8 +781,8 @@ power.off_ask = Power off the OpenFrame?
 power.restart_ask.firmware = The firmware will be updated on the next restart.
 power.restart_ask.note = We'll be back in about half a minute.
 # With firmware to update
-power.off_ask.firmware = Once we've shut down, switch off at the plug. The waiting firmware update happens the next time we start.
-power.off_ask.note = Once we've shut down, switch off at the plug.
+power.off_ask.firmware = Once we've powered off, switch off at the plug. The waiting firmware update happens the next time we start.
+power.off_ask.note = Once we've powered off, switch off at the plug.
 # Title while an update installs
 power.updating = An update is being installed
 power.updating.restart = The OpenFrame can restart as soon as it's finished, usually within a few minutes.
@@ -909,6 +918,7 @@ helper.erase_needs_update = This system can't be erased from here until it's upd
 helper.erase_not_started = The erase didn't start.
 helper.recover_needs_update = This system can't make a USB stick until it's updated.
 helper.recover_not_started = We couldn't start making the stick.
+helper.recover_not_asked = The OpenFrame doesn't need reinstalling now.
 helper.cant_wait = Couldn't wait for the update.
 helper.shop_busy = The Shop is already installing or removing something. Try again once it's finished.
 helper.shop_offline = The Shop couldn't be reached. Check that the OpenFrame is connected to the internet.
