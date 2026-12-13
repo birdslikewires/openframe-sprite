@@ -2852,8 +2852,11 @@ static bool rec_alive(void) {
 	return pid > 0 && !access(p, F_OK);
 }
 
-// (the dialog closed by anything else, Sprite's tidying as it goes out of sight, say: forgotten)
-static void rec_bd_deleted(lv_event_t *e) { rec_bd = rec_body = rec_bar = rec_erase = NULL; }
+// (the dialog closed by anything else, Sprite's tidying as it goes out of sight, say: forgotten. Only
+// if it's still ours: a dialog's deleted after the next one's open, as dialog_close deletes later)
+static void rec_bd_deleted(lv_event_t *e) {
+	if (lv_event_get_target(e) == rec_bd) rec_bd = rec_body = rec_bar = rec_erase = NULL;
+}
 
 static void rec_close(void) {
 	if (rec_open()) dialog_close();
