@@ -2878,10 +2878,11 @@ static lv_obj_t *rec_dialog(const char *title, const char *body, const char *sho
 
 static void rec_start_cb(lv_event_t *e);
 
-static void rec_failed(const char *body) {
-	lv_obj_t *card = rec_dialog(STR_RECOVER_FAILED, body, "failed");
+static void rec_failed_as(const char *title, const char *body) {
+	lv_obj_t *card = rec_dialog(title, body, "failed");
 	dialog_button(card, STR_RECOVER_RETRY, BUTTON_MAIN, rec_start_cb, NULL);
 }
+static void rec_failed(const char *body) { rec_failed_as(STR_RECOVER_FAILED, body); }
 
 // The question, with its one answer
 static void rec_ask(void) {
@@ -2894,7 +2895,7 @@ static void rec_set_busy(void) { rec_busy = true; rec_busy_at = lv_tick_get(); }
 static void rec_started(char *reply, void *data) {
 	rec_busy = false;
 	const char *st = helper_reply_status(reply);
-	if (strcmp(st, "ok")) rec_failed(reason_text(st));
+	if (strcmp(st, "ok")) rec_failed_as(STR_RECOVER_FAILED_HELPER, reason_text(st));
 }
 
 static bool rec_went;             // it's been pressed: greyed out till the job moves on
@@ -2902,7 +2903,7 @@ static bool rec_went;             // it's been pressed: greyed out till the job 
 static void rec_go_done(char *reply, void *data) {
 	rec_busy = false;
 	const char *st = helper_reply_status(reply);
-	if (strcmp(st, "ok")) rec_failed(reason_text(st));
+	if (strcmp(st, "ok")) rec_failed_as(STR_RECOVER_FAILED_HELPER, reason_text(st));
 }
 
 static char rec_token[64];        // the job's token for the stick found, which the go-ahead names
