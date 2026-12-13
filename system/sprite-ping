@@ -36,6 +36,10 @@
 ##  and sprite-helper stops the one that pings as the unit goes down. Set on OF-BOOT before the
 ##  first start, nothing is ever sent. Turned off on the screen, one last says so (event=off),
 ##  so the console stops expecting it; turned on, one goes at once (event=on).
+##  'sprite-ping recover', from openframe-scripts' of-update as its nightly check first finds the
+##  internal memory damaged past mending and asks the owner to reinstall, says so at once
+##  (event=recover, with storage=recover), rather than at the next hourly one. (of-update checks
+##  the messages aren't turned off first, as it sends it sandboxed, without /boot.)
 
 set -u
 URL=${SPRITE_PING_URL:-https://openbeak.net/ofs/ping}
@@ -60,6 +64,10 @@ if [ "${1:-}" = stop ]; then
 elif [ "${1:-}" = off ] || [ "${1:-}" = on ]; then
 	# Settings > About's switch (sprite-helper, as it's set): off, the last, so the console stops expecting it; on, at once, so it carries on
 	EVENT=$1
+	TRIES=(--max-time 15 --retry 2 --retry-delay 5 --retry-all-errors)
+	SENT=/dev/null
+elif [ "${1:-}" = recover ]; then
+	EVENT=recover
 	TRIES=(--max-time 15 --retry 2 --retry-delay 5 --retry-all-errors)
 	SENT=/dev/null
 elif [ "${1:-}" = vanilla ]; then
@@ -144,30 +152,34 @@ case "$ROOTSYS" in
 	*/usb*) BOOT=usb ;;
 	*) BOOT=other ;;
 esac
-# The internal memory, as the nightly check (openframe-scripts' verify, and of-update's judgement
-# of what it found) last saw it: ok; damaged, which the night's run mends; recover, damaged past
-# mending, so the owner's asked to reinstall from a USB stick; unchecked; or nothing before the
-# first check. STORAGEDETAIL is what's damaged.
+# What the system's on (the internal memory, or a USB stick), as the nightly check (openframe-scripts'
+# verify, and of-update's judgement of what it found) last saw it: ok; damaged, found damaged (the
+# night's run mends what it can); recover, damaged past mending, so the owner's asked to reinstall
+# from a USB stick; unchecked; or nothing before the first check. STORAGEDETAIL is what's damaged
+# (inode and group numbers, and package names: never a file's name), STORAGECHECKED when (epoch).
 VERIFY=/var/lib/openframe-verify
-STORAGE="" STORAGEDETAIL=""
-if [ -s "$VERIFY/recovery" ]; then
+STORAGE="" STORAGEDETAIL="" STORAGECHECKED=""
+REC="$VERIFY/recovery"; [ -s "$REC" ] || REC=/run/openframe-verify/recovery   # (there if the root wouldn't take it)
+if [ -s "$REC" ]; then
 	STORAGE=recover
-	STORAGEDETAIL="$(sed -n 's/^why=//p' "$VERIFY/recovery"): $(sed -n 's/^detail=//p' "$VERIFY/recovery")"
+	STORAGEDETAIL="$(sed -n 's/^why=//p' "$REC"): $(sed -n 's/^detail=//p' "$REC")"
 elif [ -s "$VERIFY/status" ]; then
 	META=$(sed -n 's/^metadata=//p' "$VERIFY/status")
 	PKGS=$(sed -n 's/^bad_packages=//p' "$VERIFY/status")
 	if [ "$META" = damaged ] || [ -n "$PKGS" ]; then
 		STORAGE=damaged
-		STORAGEDETAIL=$( { [ "$META" = damaged ] && sed -n 's/^metadata_detail=//p' "$VERIFY/status"; [ -n "$PKGS" ] && echo "packages: $PKGS"; } | paste -sd ';' -)
+		STORAGEDETAIL=$( { [ "$META" = damaged ] && sed -n 's/^metadata_detail=//p' "$VERIFY/status"; [ -n "$PKGS" ] && echo "packages: $PKGS"; } | paste -sd ';' - | sed 's/;/; /g')
 	elif [ "$META" = ok ]; then STORAGE=ok
 	else STORAGE=unchecked
 	fi
 fi
-# Which card the root's on, when it's the internal memory: its maker's id, name and date (no serial)
+[ -s "$VERIFY/status" ] && STORAGECHECKED=$(sed -n 's/^checked=//p' "$VERIFY/status" | head -n 1)
+# Which card the root's on, when it's the internal memory: its maker's id, name and date (no
+# serial), a comma between each, so a card with no name still reads right ("0x000013,,07/2009")
 CARD=""
 if [ "$BOOT" = mmc ]; then
 	CD="${ROOTSYS%/*}/device"
-	[ -e "$CD/name" ] && CARD="$(cat "$CD/manfid" "$CD/name" "$CD/date" 2>/dev/null | paste -sd ' ' - | tr -s ' ')"
+	[ -e "$CD/manfid" ] && CARD="$(cat "$CD/manfid" 2>/dev/null),$(cat "$CD/name" 2>/dev/null),$(cat "$CD/date" 2>/dev/null)"
 fi
 # How making a stick to reinstall from stands, once the owner's started it (openframe-scripts' recover)
 RECOVERING=$(sed -n 's/^state=//p' /run/of-recover/state 2>/dev/null)
@@ -197,6 +209,7 @@ curl -fsS -G -o /dev/null "${TRIES[@]}" \
 	--data-urlencode "boot=$BOOT" \
 	--data-urlencode "storage=$STORAGE" \
 	--data-urlencode "storagedetail=${STORAGEDETAIL:0:200}" \
+	--data-urlencode "storagechecked=$STORAGECHECKED" \
 	--data-urlencode "card=$CARD" \
 	--data-urlencode "recovering=$RECOVERING" \
 	--data-urlencode "ram=$(mem MemTotal)" \
