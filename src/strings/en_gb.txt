@@ -735,6 +735,8 @@ recover.retry = Try again
 recover.offline = Waiting for the network...
 recover.offline.note = We'll carry on as soon as the OpenFrame is back online. If you've just turned your router back on or plugged in a cable, tap Try again.
 recover.wifi = Wi-Fi
+# Shown briefly after Try again, while we look for the network
+recover.retrying = Looking for the network...
 
 # Heading, under Erase
 info.head = INFORMATION

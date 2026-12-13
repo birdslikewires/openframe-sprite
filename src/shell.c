@@ -202,6 +202,7 @@ static void sheet_dismiss(void);
 static void dialog_close(void);
 static void rec_tick(lv_timer_t *t); // (reinstalling from a USB stick: every 2 s)
 static bool rec_wifi;                // the Wi-Fi screens are open from the reinstall's dialog, and nowhere else
+static bool rec_joining;             // a network joined from them: its outcome goes back to the reinstall, not Settings
 static void rec_wifi_end(void);
 
 // Touch calibration: crosses at these points, tapped in turn.
@@ -2066,7 +2067,7 @@ static void drag_input(int x, int y, bool pressed, bool was_pressed) {
 		// one page can be flicked too, against the ends: it shows there's paging to be had
 		drag_can_page = free && pager && !lv_obj_has_flag(page_home, LV_OBJ_FLAG_HIDDEN);
 		drag_scroll = free ? scrolling_screen() : NULL;
-		drag_can_pull = free && y < BAR_H;
+		drag_can_pull = free && y < BAR_H && !rec_wifi; // (not from the reinstall's Wi-Fi screens)
 		lv_point_t p = { x, y };
 		lv_obj_t *o = drag_scroll ? lv_indev_search_obj(lv_screen_active(), &p) : NULL;
 		drag_slider = o && lv_obj_check_type(o, &lv_slider_class);
@@ -2943,6 +2944,7 @@ static void rec_start_cb(lv_event_t *e) {
 static void rec_retry_done(char *reply, void *data) { rec_busy = false; }
 static void rec_noop(char *reply, void *data) {}
 static void rec_retry_cb(lv_event_t *e) {
+	show_toast(STR_RECOVER_RETRYING, 3000); // (looking can take a while, with nothing else to show for it)
 	rec_set_busy();
 	helper_request("recover-retry\n", rec_retry_done, NULL);
 }
@@ -3088,7 +3090,9 @@ static void rec_tick(lv_timer_t *t) {
 		else rec_ask();
 		return;
 	}
-	if (rec_open() && !rec_shown[0] && !rec_flagged()) { rec_close(); return; } // (asked no more: the check found nothing damaged after all)
+	// (asked no more, the check found nothing damaged after all: the question, or a failure the helper
+	// gave with no job behind it, closed)
+	if (rec_open() && !rec_active(rec_shown) && !rec_flagged()) { rec_close(); return; }
 	if (rec_open() || !rec_flagged()) return;
 	if (dialog_backdrop || unseen()) return;
 	if (bar_app || !visible) {
@@ -3672,6 +3676,20 @@ static void wifi_try_again(lv_event_t *e) {
 	open_entry(ENTRY_PASSWORD, wifi_target);
 }
 
+// A network joined from the reinstall's Wi-Fi screens that didn't connect: the password again, in the
+// reinstall's Wi-Fi screens, or back to its dialog; never Settings or Forget (the rest of the
+// interface stays out of reach)
+static void rec_wifi_again(lv_event_t *e) {
+	dialog_close();
+	rec_wifi = true;
+	if (wifi_back_label) lv_label_set_text(wifi_back_label, STR_BACK_REINSTALL);
+	open_entry(ENTRY_PASSWORD, wifi_target);
+}
+static void rec_wifi_close(lv_event_t *e) {
+	dialog_close();
+	lv_async_call(rec_wifi_end_async, NULL);
+}
+
 static void wifi_forget_now(lv_event_t *e);
 
 static void wifi_watch_stop(void) {
@@ -3685,6 +3703,7 @@ static void wifi_watch_check(void) {
 	uint32_t ms = lv_tick_elaps(wifi_watch_start);
 	if (wifi_now.connected && !strcmp(wifi_now.ssid, wifi_target)) {
 		wifi_watch_stop();
+		rec_joining = false;
 		char t[80];
 		snprintf(t, sizeof t, STR_WIFI_CONNECTED_TO, wifi_target);
 		show_toast(t, 3000);
@@ -3693,6 +3712,12 @@ static void wifi_watch_check(void) {
 		char t[80];
 		snprintf(t, sizeof t, STR_WIFI_COULDNT_CONNECT, wifi_target);
 		lv_obj_t *card = dialog_open(NULL, t, STR_WIFI_COULDNT_CONNECT_NOTE, false);
+		if (rec_joining) {
+			rec_joining = false;
+			dialog_button(card, STR_COMMON_TRY_AGAIN, BUTTON_MAIN, rec_wifi_again, NULL);
+			dialog_button(card, STR_BACK_REINSTALL, BUTTON_OTHER, rec_wifi_close, NULL);
+			return;
+		}
 		dialog_button(card, STR_COMMON_TRY_AGAIN, BUTTON_MAIN, wifi_try_again, NULL);
 		dialog_button(card, STR_WIFI_FORGET, BUTTON_DANGER, wifi_forget_now, NULL);
 		dialog_button(card, STR_COMMON_CLOSE, BUTTON_OTHER, dialog_cancel, NULL);
@@ -3723,6 +3748,11 @@ static void wifi_joined(const char *error, void *data) {
 	char t[80];
 	snprintf(t, sizeof t, STR_WIFI_COULDNT_JOIN, wifi_target);
 	lv_obj_t *card = dialog_open(NULL, t, reason_text(error), true);
+	if (rec_joining) {
+		rec_joining = false;
+		dialog_button(card, STR_BACK_REINSTALL, BUTTON_OTHER, rec_wifi_close, NULL);
+		return;
+	}
 	dialog_button(card, STR_COMMON_CLOSE, BUTTON_OTHER, dialog_cancel, NULL);
 	wifi_refresh();
 }
@@ -3737,6 +3767,12 @@ static void wifi_join_now(const char *ssid, const char *password) {
 	wifi_watch_stop();
 	wifi_watch = lv_timer_create(wifi_watch_tick, 1500, NULL);
 	wifi_watch_start = lv_tick_get();
+	if (rec_wifi) {
+		// from the reinstall: straight back to it (never Settings), which carries on once we're online
+		rec_joining = true;
+		rec_wifi_end();
+		return;
+	}
 	show_page(page_settings);
 	settings_show_tab(TAB_NETWORK); // where Wi-Fi is
 	refresh_settings(NULL);
