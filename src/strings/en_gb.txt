@@ -685,7 +685,7 @@ erase.sure = Are you sure?
 erase.sure.note = Everything on this OpenFrame will be erased. This can't be undone.
 # Title
 erase.erasing = Erasing...
-erase.erasing.note = This takes a few minutes, and then the OpenFrame restarts by itself. Please don't power off!
+erase.erasing.note = This takes a few minutes, and then the OpenFrame restarts by itself. Please don't switch off!
 # Title
 erase.failed = The OpenFrame wasn't erased
 
