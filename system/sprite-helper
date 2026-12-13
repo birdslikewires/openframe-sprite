@@ -35,7 +35,7 @@
 ##    splash-done           end the boot splash, leaving its picture on the screen, once Sprite has drawn over it (plymouth quit --retain-splash)
 ##    factory-reset         erase the OpenFrame for its next owner and restart it (openframe-scripts' of-reset --yes), answering at once: it carries on by itself, as a service of its own, while Sprite waits
 ##    recover-start         reinstall from a USB stick: openframe-scripts' recover, as a service of its own (of-recover), answering at once; it says how it's going in /run/of-recover/state (state=waiting at once, so Sprite's dialog has it from the start), and restarts the OpenFrame from the stick when it's ready
-##    recover-go            the owner's go-ahead to erase the stick it's found (state=found) and write the system onto it
+##    recover-go <token>    the owner's go-ahead to erase the stick it's found (state=found, with that token: the stick the owner saw named, in the same socket) and write the system onto it
 ##    recover-cancel        stop it, answering once it's stopped
 ##    shop-refresh          the Shop's list of apps, fetched again from apps.openbeak.net
 ##    shop-install <id>     install app <id> (its package, ofapp-<id>) from the Shop, answering once it's started: it carries on as the sprite-shop job, and says how it's going in /run/sprite-shop/status (see The Shop, below)
@@ -1042,7 +1042,8 @@ case "$CMD" in
 		;;
 	recover-go)
 		systemctl --quiet is-active of-recover.service || answer "error: helper.recover_not_started"
-		touch /run/of-recover/go || answer "error: helper.recover_not_started"
+		[[ "$ARG" =~ ^[0-9a-f]{12}$ ]] || answer "error: helper.recover_not_started"
+		echo "$ARG" > /run/of-recover/go || answer "error: helper.recover_not_started"
 		answer ok
 		;;
 	recover-cancel)

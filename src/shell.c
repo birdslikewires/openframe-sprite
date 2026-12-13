@@ -2802,17 +2802,20 @@ static void reset_ask(lv_event_t *e) {
 // openframe-scripts' of-update leaves RECOVERY_FLAG when the internal memory is damaged past mending,
 // and the OpenFrame mightn't start again: we ask the owner to reinstall it from a USB stick while it
 // still runs, and the question stays (there's nothing to put off: it's to be reinstalled). The
-// recover job says how it's going in RECOVER_STATE (state=, percent=, stick=, name=, why=), and its
+// recover job says how it's going in RECOVER_STATE (state=, percent=, gone=, stick=, name=, token=, why=), and its
 // dialog follows it.
 #define RECOVERY_FLAG "/var/lib/openframe-verify/recovery"
+#define RECOVERY_FLAG_RUN "/run/openframe-verify/recovery" // (where it is if the root wouldn't take it)
 #define RECOVER_STATE "/run/of-recover/state"
 #define RECOVER_IDLE_MS 120000 // an app in front, left alone this long: home, for the question
 static lv_obj_t *rec_bd;          // our dialog's backdrop, while it's the one open
 static char rec_shown[16];        // the job's state it shows ("" for the question, "failed" for a failure)
-static lv_obj_t *rec_body;        // its note, which the percentage changes
-static bool rec_busy;             // recover-start or recover-cancel asked, not answered yet
+static lv_obj_t *rec_body;        // its note
+static lv_obj_t *rec_bar;         // while downloading and checking: how far it's got
+static bool rec_busy;             // recover-start or recover-go asked, not answered yet
 
 static bool rec_open(void) { return rec_bd && rec_bd == dialog_backdrop; }
+static bool rec_flagged(void) { return !access(RECOVERY_FLAG, F_OK) || !access(RECOVERY_FLAG_RUN, F_OK); }
 // the insert dialog's the one up (waiting, small or found)
 static bool rec_insert_shown(void) {
 	return !strcmp(rec_shown, "waiting") || !strcmp(rec_shown, "small") || !strcmp(rec_shown, "found");
@@ -2826,12 +2829,14 @@ static bool rec_active(const char *st) {
 
 static void rec_close(void) {
 	if (rec_open()) dialog_close();
-	rec_bd = rec_body = NULL;
+	rec_bd = rec_body = rec_bar = NULL;
 }
 
 static lv_obj_t *rec_dialog(const char *title, const char *body, const char *shown) {
 	rec_close();
 	lv_obj_t *card = dialog_open(NULL, title, body, false);
+	// (wider than most, the same at every step: "Writing to the stick, please don't remove it." on one line)
+	lv_obj_set_width(card, 500);
 	rec_bd = dialog_backdrop;
 	rec_body = lv_obj_get_child(card, 1);
 	snprintf(rec_shown, sizeof rec_shown, "%s", shown);
@@ -2851,17 +2856,6 @@ static void rec_ask(void) {
 	dialog_button(card, STR_RECOVER_BUTTON, BUTTON_MAIN, rec_start_cb, NULL);
 }
 
-static void rec_cancelled(char *reply, void *data) {
-	rec_busy = false;
-	rec_ask();
-}
-
-static void rec_cancel_cb(lv_event_t *e) {
-	rec_close();
-	rec_busy = true; // (the helper answers once the job's stopped)
-	helper_request("recover-cancel\n", rec_cancelled, NULL);
-}
-
 static void rec_started(char *reply, void *data) {
 	rec_busy = false;
 	const char *st = helper_reply_status(reply);
@@ -2877,19 +2871,29 @@ static void rec_go_done(char *reply, void *data) {
 	if (strcmp(st, "ok")) rec_failed(reason_text(st));
 }
 
+static char rec_token[64];        // the job's token for the stick found, which the go-ahead names
+static char rec_went_for[64];     // the token it was pressed for
 static void rec_go_cb(lv_event_t *e) {
 	lv_obj_add_state(rec_erase, LV_STATE_DISABLED); // (once)
 	rec_went = true;
+	snprintf(rec_went_for, sizeof rec_went_for, "%s", rec_token);
 	rec_busy = true;
-	helper_request("recover-go\n", rec_go_done, NULL);
+	char req[96];
+	snprintf(req, sizeof req, "recover-go %s\n", rec_token); // (the stick shown: not one swapped in since)
+	helper_request(req, rec_go_done, NULL);
 }
 
 // Waiting for a stick (waiting, small, found: the one dialog, its note and button following the job)
 static void rec_insert(const char *shown) {
 	lv_obj_t *card = rec_dialog(STR_RECOVER_INSERT, STR_RECOVER_INSERT_NOTE, shown);
 	rec_erase = dialog_button(card, STR_RECOVER_ERASE, BUTTON_DANGER, rec_go_cb, NULL);
+	// greyed out from the start: no fade into it (the theme's, which showed it red for a moment),
+	// by a transition of no time for the colours it fades (never NULL: LVGL reads its list)
+	static const lv_style_prop_t now_props[] = { LV_STYLE_BG_OPA, LV_STYLE_BG_COLOR, LV_STYLE_TEXT_OPA, LV_STYLE_TEXT_COLOR, 0 };
+	static lv_style_transition_dsc_t now;
+	if (!now.props) lv_style_transition_dsc_init(&now, now_props, lv_anim_path_linear, 0, 0, NULL);
+	lv_obj_set_style_transition(rec_erase, &now, LV_PART_MAIN | LV_STATE_DISABLED);
 	lv_obj_add_state(rec_erase, LV_STATE_DISABLED);
-	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, rec_cancel_cb, NULL);
 }
 
 static void rec_start_cb(lv_event_t *e) {
@@ -2902,11 +2906,13 @@ static void rec_start_cb(lv_event_t *e) {
 
 // The job's state, from RECOVER_STATE: false if there's none
 static char rec_name[64];         // the stick found: its maker and model
+static bool rec_gone;             // downloading or checking, and the stick's been taken out (till the job gives up)
 static bool rec_read(char *state, size_t n, int *percent, int *stick, char *why, size_t wn) {
 	FILE *f = fopen(RECOVER_STATE, "r");
 	if (!f) return false;
 	char l[64];
-	*state = *why = rec_name[0] = 0;
+	*state = *why = rec_name[0] = rec_token[0] = 0;
+	rec_gone = false;
 	*percent = *stick = 0;
 	while (fgets(l, sizeof l, f)) {
 		l[strcspn(l, "\n")] = 0;
@@ -2915,6 +2921,8 @@ static bool rec_read(char *state, size_t n, int *percent, int *stick, char *why,
 		else if (!strncmp(l, "stick=", 6)) *stick = atoi(l + 6);
 		else if (!strncmp(l, "why=", 4)) snprintf(why, wn, "%s", l + 4);
 		else if (!strncmp(l, "name=", 5)) snprintf(rec_name, sizeof rec_name, "%s", l + 5);
+		else if (!strncmp(l, "token=", 6)) snprintf(rec_token, sizeof rec_token, "%s", l + 6);
+		else if (!strcmp(l, "gone=1")) rec_gone = true;
 	}
 	fclose(f);
 	return *state != 0;
@@ -2936,24 +2944,41 @@ static void rec_show(const char *state, int percent, int stick, const char *why)
 		else if (!strcmp(state, "small")) snprintf(note, sizeof note, STR_RECOVER_SMALL_NOTE, stick);
 		else snprintf(note, sizeof note, "%s", STR_RECOVER_INSERT_NOTE);
 		if (strcmp(lv_label_get_text(rec_body), note)) lv_label_set_text(rec_body, note);
-		if (strcmp(state, "found")) rec_went = false; // (taken out: a stick put in again needs pressing again)
+		// (taken out, or another stick in its place: that needs pressing again)
+		if (strcmp(state, "found") || strcmp(rec_token, rec_went_for)) rec_went = false;
 		if (!strcmp(state, "found") && !rec_went) lv_obj_remove_state(rec_erase, LV_STATE_DISABLED);
 		else lv_obj_add_state(rec_erase, LV_STATE_DISABLED);
 		return;
 	}
-	if (!strcmp(state, "downloading")) snprintf(note, sizeof note, STR_RECOVER_DOWNLOADING_NOTE, percent);
+	if (percent < 0) percent = 0;
+	if (percent > 100) percent = 100;
 	if (rec_open() && !strcmp(rec_shown, state)) {
-		if (rec_body && !strcmp(state, "downloading")) lv_label_set_text(rec_body, note);
+		if (rec_bar) {
+			lv_bar_set_value(rec_bar, percent, LV_ANIM_ON);
+			// red while the stick's out, as the write fails
+			lv_obj_set_style_bg_color(rec_bar, lv_color_hex(rec_gone ? C_BUTTON_DANGER : C_ACCENT), LV_PART_INDICATOR);
+		}
 		return;
 	}
-	const char *title = STR_RECOVER_DOWNLOADING, *body = note;
-	bool cancel = true;
+	const char *title = STR_RECOVER_DOWNLOADING, *body = STR_RECOVER_DOWNLOADING_NOTE;
 	if (!strcmp(state, "downloading")) ;
-	else if (!strcmp(state, "checking")) title = STR_RECOVER_CHECKING, body = STR_RECOVER_KEEP_IN, cancel = false;
-	else if (!strcmp(state, "copying")) title = STR_RECOVER_COPYING, body = STR_RECOVER_KEEP_IN, cancel = false;
-	else if (!strcmp(state, "restarting")) title = STR_RECOVER_RESTARTING, body = STR_RECOVER_RESTARTING_NOTE, cancel = false;
+	else if (!strcmp(state, "checking")) title = STR_RECOVER_CHECKING, body = STR_RECOVER_KEEP_IN;
+	else if (!strcmp(state, "copying")) title = STR_RECOVER_COPYING, body = STR_RECOVER_KEEP_IN;
+	else if (!strcmp(state, "restarting")) title = STR_RECOVER_RESTARTING, body = NULL; // (only a moment: the title's enough)
 	lv_obj_t *card = rec_dialog(title, body, state);
-	if (cancel) dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, rec_cancel_cb, NULL);
+	if (!strcmp(state, "downloading") || !strcmp(state, "checking")) {
+		// the bar between the title and the note, as Updates' is
+		rec_bar = lv_bar_create(card);
+		lv_obj_move_to_index(rec_bar, 1);
+		lv_obj_set_size(rec_bar, LV_PCT(100), 8);
+		lv_bar_set_range(rec_bar, 0, 100);
+		lv_obj_set_style_radius(rec_bar, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(rec_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(rec_bar, lv_color_hex(C_BUTTON_OTHER), 0);
+		lv_obj_set_style_bg_opa(rec_bar, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(rec_bar, lv_color_hex(rec_gone ? C_BUTTON_DANGER : C_ACCENT), LV_PART_INDICATOR);
+		lv_bar_set_value(rec_bar, percent, LV_ANIM_OFF);
+	}
 }
 
 // Every 2 s: a running job's dialog follows it (even after Sprite's restarted), and says if it
@@ -2965,6 +2990,8 @@ static void rec_tick(lv_timer_t *t) {
 	int percent = 0, stick = 0;
 	rec_read(state, sizeof state, &percent, &stick, why, sizeof why);
 	bool following = rec_open() && rec_active(rec_shown);
+	// (not over another dialog of the owner's, a Wi-Fi password, say: once it's closed)
+	if (dialog_backdrop && !rec_open()) return;
 	if (rec_active(state)) { rec_show(state, percent, stick, why); return; }
 	if (following) {
 		// the job's ended: as it failed, or (stopped some other way) the question again
@@ -2972,8 +2999,8 @@ static void rec_tick(lv_timer_t *t) {
 		else rec_ask();
 		return;
 	}
-	if (rec_open() && !rec_shown[0] && access(RECOVERY_FLAG, F_OK)) { rec_close(); return; } // (asked no more: the check found nothing damaged after all)
-	if (rec_open() || access(RECOVERY_FLAG, F_OK)) return;
+	if (rec_open() && !rec_shown[0] && !rec_flagged()) { rec_close(); return; } // (asked no more: the check found nothing damaged after all)
+	if (rec_open() || !rec_flagged()) return;
 	if (dialog_backdrop || unseen()) return;
 	if (bar_app || !visible) {
 		// an app in front: home, once it's been left alone a while (not from under the owner's finger)
@@ -5368,6 +5395,15 @@ static void upd_status_done(char *reply, void *data) {
 			if (size >= 1024 * 1024) snprintf(d, sizeof d, STR_UPD_MB_OF, got / 1048576.0, size / 1048576.0);
 			else snprintf(d, sizeof d, STR_UPD_KB_OF, got / 1024, size / 1024);
 		}
+	} else if (!strcmp(state, "installing") && !strcmp(kind, "restore")) {
+		// the apps it had before a reinstall from a USB stick, going back in (restore): not an
+		// update, so no steps under the bar
+		// (by its name if that's known: not yet installed, it's the Shop's, once that's been opened)
+		const char *name = !strncmp(now_pkg, "ofapp-", 6) ? upd_app_name(now_pkg) : NULL;
+		if (name && strcmp(name, now_pkg + 6)) snprintf(t, sizeof t, STR_UPD_RESTORING_PKG, name);
+		else snprintf(t, sizeof t, STR_UPD_RESTORING);
+		progress = UPD_SLIDING;
+		stage = -1;
 	} else if (!strcmp(state, "installing") && n_items > 0 && n_done == n_items) {
 		// all in: unattended-upgrades tidies up for a few seconds more (what it left behind)
 		snprintf(t, sizeof t, STR_UPD_FINISHING);
