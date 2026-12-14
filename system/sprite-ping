@@ -63,7 +63,7 @@ if [ "${1:-}" = allowed ]; then allowed; exit; fi
 # stock firmware.
 BOOTS=/run/sprite-ping.boots
 if [ "${1:-}" = boots ]; then
-	N=$(tr '\0' '\n' < /sys/firmware/dmi/tables/DMI 2>/dev/null | grep -aoE '(^|[^ -~])BootCount: [0-9]+' | grep -oE '[0-9]+$' | head -n 1)
+	N=$( { tr '\0' '\n' < /sys/firmware/dmi/tables/DMI; } 2>/dev/null | grep -aoE '(^|[^ -~])BootCount: [0-9]+' | grep -oE '[0-9]+$' | head -n 1)
 	if [ -n "$N" ]; then
 		echo "$((10#$N))" > "$BOOTS.new" && chmod 644 "$BOOTS.new" && mv -f "$BOOTS.new" "$BOOTS"
 	else
