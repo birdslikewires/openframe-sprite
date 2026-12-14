@@ -308,7 +308,7 @@ static atomic_bool al_stop;
 static pthread_t al_thread;
 static bool al_running;          // al_thread is there to be joined
 static pthread_mutex_t al_lock = PTHREAD_MUTEX_INITIALIZER;
-static char al_extra[40];        // the OpenFrame's own card, while the sound goes elsewhere (under al_lock)
+static char al_extra[64];        // another device it plays on too (under al_lock): of-audio's alert_dac (a DAC alarms ring through too), or, before of-audio had alert, the OpenFrame's own card while the sound goes elsewhere
 static char al_main[32];         // where it plays: of-audio's alert (the OpenFrame's own card, never a DAC), or the default before of-audio had one
 
 static const struct ts_note al_notes[] = {
@@ -400,7 +400,7 @@ static void *al_play(void *arg) {
 		double now = now_s();
 		pthread_mutex_lock(&al_lock);
 		char extra[64] = "";
-		if (al_extra[0]) snprintf(extra, sizeof extra, "plughw:CARD=%s", al_extra);
+		snprintf(extra, sizeof extra, "%s", al_extra);
 		pthread_mutex_unlock(&al_lock);
 		if (strcmp(extra, slot[AL_EXTRA].dev)) { // (the sound's gone to another card meanwhile)
 			al_close(&slot[AL_EXTRA], 0);
@@ -442,12 +442,12 @@ static void *al_play(void *arg) {
 	return NULL;
 }
 
-void audio_alarm_start(const char *dev, const char *extra_card) {
+void audio_alarm_start(const char *dev, const char *extra_dev) {
 	audio_alarm_stop();
 	pthread_mutex_lock(&al_lock);
 	snprintf(al_main, sizeof al_main, "%s", dev && dev[0] ? dev : "default");
 	pthread_mutex_unlock(&al_lock);
-	audio_alarm_extra(extra_card);
+	audio_alarm_extra(extra_dev);
 	snd_config_update_free_global(); // (where the sound goes now: see audio_test_sound)
 	al_stop = false;
 	al_started = false;
@@ -456,9 +456,9 @@ void audio_alarm_start(const char *dev, const char *extra_card) {
 	if (!al_running) al_state = -1;
 }
 
-void audio_alarm_extra(const char *card) {
+void audio_alarm_extra(const char *dev) {
 	pthread_mutex_lock(&al_lock);
-	snprintf(al_extra, sizeof al_extra, "%s", card ? card : "");
+	snprintf(al_extra, sizeof al_extra, "%s", dev ? dev : "");
 	pthread_mutex_unlock(&al_lock);
 }
 

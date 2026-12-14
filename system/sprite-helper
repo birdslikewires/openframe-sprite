@@ -20,7 +20,7 @@
 ##    name-set              the OpenFrame's name: the request line, then a line with the name (up to 64 characters, any but control characters; empty for openframe), into settings/name.txt, which openframe-scripts' name-settings then applies (the hostname made from it, and the name kept as written)
 ##    test-set              a test unit or not: the request line, then a line with yes or no, into settings/test.txt (testing=), which openframe-scripts' test-settings then applies (the testing suites in apt's sources, or not). Undocumented: About's System line, tapped seven times
 ##    audio-status          where the sound goes, as openframe-scripts' of-audio status prints it (the cards, the one in use, direct, its volume control), then "ok"
-##    audio-set             the request line, then a line with output=builtin or a DAC's vid:pid, direct=yes|no and/or mixer_rate=44100|48000: of-audio set
+##    audio-set             the request line, then a line with output=builtin or a DAC's vid:pid, direct=yes|no, alarms=yes|no and/or mixer_rate=44100|48000: of-audio set
 ##    audio-store           the mixers' levels kept for the next start (alsactl store)
 ##    ssh-off               no way in over SSH: "of" loses its password and its keys, root its keys, ssh.txt its key= lines (or they'd come back at the next start), and the SSH server stops, ending every SSH session. A password, here or in ssh.txt, turns it on again.
 ##    update-status         the automatic updates (openframe-scripts' of-update), as its status prints them, key=value lines, then "ok": state (idle, checking, preparing, downloading, installing), last, result, message, pending, checked, restart (yes when an update needs one), time
@@ -1173,7 +1173,7 @@ case "$CMD" in
 				ARGS=()
 				read -r -a WORDS <<< "$LINE" # (split, never globbed: a * isn't a file list)
 				for kv in "${WORDS[@]}"; do
-					[[ $kv =~ ^(output=(builtin|[0-9a-f]{4}:[0-9a-f]{4})|direct=(yes|no)|mixer_rate=(44100|48000))$ ]] || answer "error: $kv isn't an output, direct or mixer_rate"
+					[[ $kv =~ ^(output=(builtin|[0-9a-f]{4}:[0-9a-f]{4})|direct=(yes|no)|alarms=(yes|no)|mixer_rate=(44100|48000))$ ]] || answer "error: $kv isn't an output, direct, alarms or mixer_rate"
 					ARGS+=("$kv")
 				done
 				(( ${#ARGS[@]} )) || answer "error: nothing to set"

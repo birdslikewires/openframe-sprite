@@ -208,6 +208,12 @@ audio.note.by_hand = Using a custom configuration.
 audio.note.direct_on = The DAC is receiving audio directly, with no mixing or resampling, so only one app can play at a time.
 # Note under Direct to DAC, off
 audio.note.direct_off = Turn on to send audio to the DAC directly. Volume must be controlled on your amplifier.
+# The switch, for a USB DAC: alarms ring through it as well as the OpenFrame's own speaker
+audio.alarms = Alarms through this DAC
+# Under that switch, off and on
+audio.alarms.note_off = Alarms ring on the OpenFrame's own speaker. Turn this on for an OpenFrame without a speaker, or to hear alarms through your amplifier too.
+audio.alarms.note_on = Alarms ring through the DAC and the OpenFrame's own speaker.
+audio.alarms.note_on_direct = Alarms ring through the DAC and the OpenFrame's own speaker. With Direct to DAC on, whatever's playing stops for an alarm.
 # The switch
 audio.rate = Mix at 48 kHz
 # Under that switch

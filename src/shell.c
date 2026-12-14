@@ -116,6 +116,7 @@ static const char *own_card(char *ctl, size_t n);
 static void ring_vols_leftover(void);
 static bool ring_alert(void);
 static bool ring_decide(void);
+static const char *ring_extra_dev(void);
 static void al_bell_update(void);
 static void al_bell_place(void);
 static void alarms_page_open(void);
@@ -4537,11 +4538,13 @@ static char aud_out[32], aud_kind[8], aud_mixer[64];
 static bool aud_direct, aud_managed = true, aud_known;
 static char aud_mute[64]; // the control that silences what plays for an alarm (of-audio's mute=: Playback, or a direct DAC's own), "" for none
 static bool aud_alert;    // of-audio has an alert device, for alarms: the OpenFrame's own card, never a DAC
+static bool aud_alarms, aud_alarms_known; // alarms ring through the output's DAC too (of-audio's alarms=, and whether it says)
 static bool aud_rate48, aud_rate_known; // the mixer at 48 kHz (of-audio's mixer_rate), and whether it says
 static lv_obj_t *aud_src; // what AirPlay's sending, under the outputs, while it plays
 static lv_obj_t *aud_list, *aud_vol_head, *aud_now, *aud_slider_row, *aud_slider, *aud_direct_row, *aud_note;
 static lv_obj_t *aud_rate_row, *aud_rate_note;
 static lv_obj_t *aud_dac_head, *aud_dac_label; // a USB DAC's section: its name; how it's connected,
+static lv_obj_t *aud_alarms_row, *aud_alarms_note;
                                                // what it takes, what it's playing
 
 // The OpenFrame's own card by what it is to an owner; a DAC by the full name it gives (its
@@ -4676,6 +4679,14 @@ static void aud_show(void) {
 			   : usb ? STR_AUDIO_NOTE_DIRECT_OFF : "";
 	set_text(aud_note, note);
 	show_if(aud_note, note[0]);
+	// Alarms through this DAC: only where of-audio has it
+	bool alarms = aud_managed && usb && aud_alarms_known;
+	show_if(aud_alarms_row, alarms);
+	show_if(aud_alarms_note, alarms);
+	lv_obj_t *as = lv_obj_get_child(aud_alarms_row, 1);
+	if (aud_alarms) lv_obj_add_state(as, LV_STATE_CHECKED);
+	else lv_obj_remove_state(as, LV_STATE_CHECKED);
+	set_text(aud_alarms_note, !aud_alarms ? STR_AUDIO_ALARMS_NOTE_OFF : aud_direct ? STR_AUDIO_ALARMS_NOTE_ON_DIRECT : STR_AUDIO_ALARMS_NOTE_ON);
 	// The mixer's rate: only while the audio's mixed (Direct to DAC sends it at its own), and
 	// only if of-audio has the setting
 	bool rate = aud_managed && aud_n && !aud_direct && aud_rate_known;
@@ -4695,7 +4706,7 @@ static void aud_status_done(char *reply, void *data) {
 	int n_playing = 0;
 	aud_n = 0;
 	aud_out[0] = aud_kind[0] = aud_mixer[0] = aud_mute[0] = 0;
-	aud_direct = aud_rate48 = aud_rate_known = aud_alert = false;
+	aud_direct = aud_rate48 = aud_rate_known = aud_alert = aud_alarms = aud_alarms_known = false;
 	char *save = NULL;
 	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
 		if (!strncmp(l, "card=", 5) && aud_n < AUD_CARDS_MAX) {
@@ -4710,6 +4721,7 @@ static void aud_status_done(char *reply, void *data) {
 		else if (!strncmp(l, "mixer=", 6)) snprintf(aud_mixer, sizeof aud_mixer, "%s", l + 6);
 		else if (!strncmp(l, "direct=", 7)) aud_direct = !strcmp(l + 7, "yes");
 		else if (!strncmp(l, "alert=", 6)) aud_alert = !strcmp(l + 6, "yes");
+		else if (!strncmp(l, "alarms=", 7)) { aud_alarms_known = true; aud_alarms = !strcmp(l + 7, "yes"); }
 		else if (!strncmp(l, "mute=", 5)) snprintf(aud_mute, sizeof aud_mute, "%s", l + 5);
 		else if (!strncmp(l, "managed=", 8)) aud_managed = !strcmp(l + 8, "yes");
 		else if (!strncmp(l, "mixer_rate=", 11)) { aud_rate_known = true; aud_rate48 = !strcmp(l + 11, "48000"); }
@@ -4742,7 +4754,7 @@ static void aud_status_done(char *reply, void *data) {
 	// an alarm ringing: its volume on the cards there are now (one that rang as Sprite started,
 	// before this was known; or the output's changed), and, without of-audio's alert device, its
 	// bell on the OpenFrame's own card too while the output's a DAC. Otherwise a volume never put back, back.
-	if (ring_up) audio_alarm_extra(ring_alert() ? NULL : own_card(NULL, 0));
+	if (ring_up) audio_alarm_extra(ring_extra_dev());
 	if (ring_up) ring_decide();
 	al_ring_audio();
 	ring_vols_leftover();
@@ -4770,6 +4782,11 @@ static void aud_choose(lv_event_t *e) {
 static void aud_direct_changed(lv_event_t *e) {
 	bool direct = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
 	helper_request(direct ? "audio-set\ndirect=yes\n" : "audio-set\ndirect=no\n", aud_set_done, NULL);
+}
+
+static void aud_alarms_changed(lv_event_t *e) {
+	bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	helper_request(on ? "audio-set\nalarms=yes\n" : "audio-set\nalarms=no\n", aud_set_done, NULL);
 }
 
 static void aud_rate_changed(lv_event_t *e) {
@@ -6663,6 +6680,13 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_style_text_font(aud_note, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(aud_note, lv_color_hex(C_DIM), 0);
 	// The mixer's rate (of-audio's mixer_rate), while the audio's mixed
+	aud_alarms_row = switch_row(pa_, STR_AUDIO_ALARMS, false, aud_alarms_changed);
+	lv_obj_set_style_pad_right(aud_alarms_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
+	aud_alarms_note = lv_label_create(pa_);
+	lv_label_set_text(aud_alarms_note, "");
+	lv_obj_set_width(aud_alarms_note, LV_PCT(100));
+	lv_obj_set_style_text_font(aud_alarms_note, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(aud_alarms_note, lv_color_hex(C_DIM), 0);
 	aud_rate_row = switch_row(pa_, STR_AUDIO_RATE, false, aud_rate_changed);
 	lv_obj_set_style_pad_right(aud_rate_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
 	aud_rate_note = lv_label_create(pa_);
@@ -6710,12 +6734,17 @@ static void build_settings(lv_obj_t *scr) {
 	// after the outputs, where it's seen without scrolling
 	lv_obj_move_to_index(aud_direct_row, -1);
 	lv_obj_move_to_index(aud_note, -1);
+	lv_obj_move_to_index(aud_alarms_row, -1);
+	lv_obj_move_to_index(aud_alarms_note, -1);
 	lv_obj_move_to_index(aud_rate_row, -1);
 	lv_obj_move_to_index(aud_rate_note, -1);
 	lv_obj_move_to_index(aud_dac_head, -1);
 	lv_obj_move_to_index(aud_dac_label, -1);
 	lv_obj_set_style_margin_top(aud_direct_row, HEADING_SPACE / 2, 0);
 	lv_obj_set_style_margin_top(aud_rate_row, HEADING_SPACE / 2, 0);
+	lv_obj_set_style_margin_top(aud_alarms_row, HEADING_SPACE / 2, 0);
+	show_if(aud_alarms_row, false);
+	show_if(aud_alarms_note, false);
 	show_if(aud_rate_row, false);
 	show_if(aud_rate_note, false);
 	show_if(aud_vol_head, false);
@@ -7722,7 +7751,7 @@ static void al_list_show(void);
 static void al_edit_show(void);
 
 // The volume's the sound card's: with none the OpenFrame sets (Direct to DAC), the amplifier's
-static bool al_vol_here(void) { return aud_can_slide() || !aud_known; }
+static bool al_vol_here(void) { return aud_can_slide() || !aud_known || ring_alert(); } // (with of-audio's alert device, it's the OpenFrame's own speaker's, direct or not)
 
 static void al_card_clicked(lv_event_t *e) { al_open_edit(lv_event_get_user_data(e)); }
 
@@ -8263,6 +8292,11 @@ static void build_alarm(lv_obj_t *scr) {
 // once. Stopping what plays instead, the cards are turned right down (muted, where they can
 // be) at once, and the alarm's sound waits RING_HUSH_MS, for Lyrion to pause its player and
 // Shairport Sync's service to stop.
+// A DAC set to have alarms too (Alarms through this DAC: an OpenFrame with no speaker of its
+// own) has them through of-audio's alert_dac as well, at the alarm's volume, mixed past
+// Playback, and the DAC's volume only goes up once what plays has faded and gone, as on the
+// OpenFrame's own card. Direct, the DAC plays one thing at a time, so what plays stops, and the
+// alarm's tried on the DAC each second till it's let go of.
 // Before of-audio had an alert device, it rang on the output, and the OpenFrame's own card
 // too while that's a DAC, and what played stopped.
 #define RING_RESTORE_MS 400
@@ -8272,8 +8306,20 @@ static void build_alarm(lv_obj_t *scr) {
 #define RING_FADE_IN_MS 1000
 #define RING_FADE_STEP_MS 20
 
-// of-audio's alert device is there (alarms on the OpenFrame's own card alone)
+// of-audio's alert device is there (alarms on the OpenFrame's own card, and a DAC only if it's set to have them too)
 static bool ring_alert(void) { return aud_known && aud_managed && aud_alert; }
+// ... and alarms ring through the output's DAC as well (Alarms through this DAC)
+static bool ring_on_dac(void) { return ring_alert() && aud_alarms; }
+
+// The other device the alarm plays on: the DAC, set to have alarms too (of-audio's alert_dac), or, before of-audio's alert, the OpenFrame's own card while the output's a DAC
+static const char *ring_extra_dev(void) {
+	static char dev[48];
+	if (ring_alert()) return ring_on_dac() ? "alert_dac" : NULL;
+	const char *own = own_card(NULL, 0);
+	if (!own) return NULL;
+	snprintf(dev, sizeof dev, "plughw:CARD=%s", own);
+	return dev;
+}
 // ... and what plays can be muted (else it's stopped)
 static bool ring_mutes(void) { return ring_alert() && aud_mute[0] && audio_mutes(aud_out, aud_mute); }
 
@@ -8376,7 +8422,7 @@ static void al_ring_audio(void) {
 	const char *own = own_card(own_ctl, sizeof own_ctl);
 	bool builtin = !strcmp(aud_kind, "builtin");
 	// the alarm's volume: on the OpenFrame's own card (the output, or beside a DAC), and, before of-audio's alert device, on a DAC that's the output too
-	if (aud_can_slide() && (builtin || !ring_alert())) { want[nw].card = aud_out; want[nw].ctl = aud_mixer; want[nw++].mute = false; }
+	if (aud_can_slide() && (builtin || !ring_alert() || ring_on_dac())) { want[nw].card = aud_out; want[nw].ctl = aud_mixer; want[nw++].mute = false; }
 	if (own && own_ctl[0]) { want[nw].card = own; want[nw].ctl = own_ctl; want[nw++].mute = false; }
 	// what plays, muted
 	if (ring_mutes()) { want[nw].card = aud_out; want[nw].ctl = aud_mute; want[nw++].mute = true; }
@@ -8426,7 +8472,7 @@ static void ring_vol_wait_tick(lv_timer_t *t);
 static void ring_sound_start(void) {
 	ring_hushing = false;
 	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1;
-	audio_alarm_start(ring_alert() ? "alert" : NULL, ring_alert() ? NULL : own_card(NULL, 0));
+	audio_alarm_start(ring_alert() ? "alert" : NULL, ring_extra_dev());
 	ring_vol_wait = lv_tick_get();
 	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
 }
@@ -8608,7 +8654,7 @@ void shell_alarm_ring(const struct alarm *a) {
 	if (mutes) ring_fade(-1);
 	if (aud_known) {
 		bool stopped = ring_decide();
-		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin"); // (what plays, on the alarm's card)
+		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin") || (ring_on_dac() && !aud_direct); // (what plays, on the alarm's card: direct, it waits for the DAC to be let go of by itself)
 		wait = !shares ? 0 : mutes ? RING_FADE_OUT_MS + RING_DRAIN_MS : stopped ? RING_HUSH_MS : 0;
 	}
 	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }

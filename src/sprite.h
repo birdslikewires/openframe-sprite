@@ -230,8 +230,8 @@ void shell_clock_stamp(void);                 // shell.c: the time as Sprite sto
 // to full over its first half minute; into ALSA's default and, while that's a USB DAC, the
 // OpenFrame's own card as well (extra_card; NULL for none). An output that won't play is
 // tried again each second.
-void audio_alarm_start(const char *dev, const char *extra_card); // dev: of-audio's alert, or NULL for the default
-void audio_alarm_extra(const char *card);     // the OpenFrame's own card as well, from now (NULL: not)
+void audio_alarm_start(const char *dev, const char *extra_dev); // dev: of-audio's alert, or NULL for the default; extra_dev: another it plays on too (NULL: none)
+void audio_alarm_extra(const char *dev);      // another device it plays on as well, from now (NULL: none)
 void audio_alarm_stop(void);
 int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 nothing will play it (still tried)
 bool audio_alarm_started(void);               // an output's running (its silence first: the volume can go up now)
