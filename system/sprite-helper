@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## sprite-helper v26.12.2 (9th December 2026)
+## sprite-helper v26.12.3 (14th December 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
-##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds, nowplaying and ping (yes or no; ping=no stops sprite-ping), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a running service is started again with it)
+##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds, nowplaying and ping (yes or no; ping=no stops sprite-ping), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a service's goes into settings/services.txt as <id>.<name>=, or into the file it keeps it in itself, and a running service is started again with it)
 ##    reboot                restart the OpenFrame
 ##    poweroff              switch it off
 ##    wifi-scan             look for Wi-Fi networks: wpa_cli's scan results, one network a line (bssid, frequency, signal dBm, flags, SSID, tab-separated, the SSID escaped as wpa_cli escapes it), then "ok"
@@ -41,8 +41,8 @@
 ##    shop-refresh          the Shop's list of apps, fetched again from apps.openbeak.net
 ##    shop-install <id>     install app <id> (its package, ofapp-<id>) from the Shop, answering once it's started: it carries on as the sprite-shop job, and says how it's going in /run/sprite-shop/status (see The Shop, below)
 ##    shop-remove <id>      remove app <id>, what only it needed, and what it kept, the same way
-##    service-status        each service installed (an app with kind=service), a line each: <id> <state> <on|off> <MB>, its unit's ActiveState (inactive if it has none), whether it's switched on, and the memory it's using (its own, not the files it has cached); then "ok"
-##    service-set <id> on|off switch a service on (started now, and at each boot) or off (stopped, and left stopped)
+##    service-status        each service installed (an app with kind=service), a line each: <id> <state> <on|off> <MB>, its unit's ActiveState (inactive if it has none), whether it's switched on, and the memory it's using (its own, not the files it has cached); after each, a line for each of its options, opt <id> <name> <value>, as services.txt has it (empty for its default), or as the service keeps it itself; then "ok"
+##    service-set <id> on|off switch a service on (started now, and at each boot) or off (stopped, and left stopped), in settings/services.txt (<id>=on|off)
 ##    services-boot         start every service switched on (sprite-services.service, at boot)
 ##    smbios                what OpenBeak's firmware notes in its SMBIOS OEM strings (type 11), which only root can read, as key=value lines, then "ok": boots (how many times the OpenFrame has started, BootCount), panel (the screen's maker, Panel) and touch (the touch panel, Touch), each only if the firmware has it
 ##    music-status          the music services can read (openframe-scripts' music-mount status): a line for each USB drive and network share under /media/music, and each share that isn't mounted and why, tab-separated; then "ok". Never a password.
@@ -57,7 +57,7 @@
 ##
 ##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). media is the owner's own files, /media/internal, to read and write, as the group media (whose files they are), with the USB drives and network shares under /media/music to read, and a USB drive to write for a moment, as openframe-scripts' usb-write hands one to the group: a Photos app's, to import and export. An app started as the screensaver gets its manifest's screensaver.args= after its exec= (and its options' arguments). Its manifest may give it switches of its own, which Sprite shows in its tile's sheet (option.<name>=<label>, up to two, or three in a service's settings): each adds the arguments of its option.<name>.on= or .off= to exec=, as it's set in settings/interface.txt (app.<id>.<name>=on|off) or by its option.<name>.default=, off if it hasn't one. An option with option.<name>.type=text is typed instead (and type=name is a name, which empty means the OpenFrame's own): what's set reaches the app as the environment variable SPRITE_OPTION_<NAME> (its name in capitals), and not at all while it's empty. It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It stops when sprite.service does, and isn't started again with it.
 ##
-##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off (a file /var/lib/sprite-services/off/<id>, root's), and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else that hasn't allow=media (below) can't see /media at all. Its options (as an app's, above) are set in Settings, Services, from the cog beside its switch, and it's started again with each change while it runs. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
+##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off, and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else that hasn't allow=media (below) can't see /media at all. Its options (as an app's, above, but up to three) are set in Settings, Services, from the cog beside its switch, and it's started again with each change while it runs. Whether each is on, and its options, are kept in settings/services.txt on OF-BOOT (<id>=on|off, <id>.<name>=), to be edited from a PC too: each service installed gets its lines there, and loses them as it's removed. (Before, a service switched off was a file in /var/lib/sprite-services/off, and its options were app.<id>.<name>= lines in interface.txt: both are moved into services.txt the first time it's needed.) An option the service keeps itself, as the manifest says with option.<name>.live=<file> (Squeezelite's name, which Lyrion can change), is that file in its own folder, not in services.txt: Settings shows what's in it now, and setting it writes it there. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
 
 SETTINGS="/boot/settings/interface.txt"
 OLDSETTINGS="/boot/settings/sprite.txt"   # its name until 26.11.122 (the postinst moves it)
@@ -154,12 +154,12 @@ app_manifest() {
 	return 1
 }
 
-# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND, M_MEMORY and M_SAVER_ARGS (screensaver.args=), and its options (option.<name>=<label>, see Apps above): M_OPTS, their names in order (those with a label, as sprite shows them, up to two, or a service's three), and each one's default, arguments on and off, and type (switch, text or name), in M_OPT_DEFAULT, M_OPT_ON, M_OPT_OFF and M_OPT_TYPE. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
-declare -A M_OPT_DEFAULT M_OPT_ON M_OPT_OFF M_OPT_TYPE
+# A manifest's values, read as sprite reads them (key=value lines, the last one for a key, # lines skipped, trailing spaces trimmed), into M_EXEC, M_BUILTIN, M_DISPLAY, M_ALLOW, M_KIND, M_MEMORY and M_SAVER_ARGS (screensaver.args=), and its options (option.<name>=<label>, see Apps above): M_OPTS, their names in order (those with a label, as sprite shows them, up to two, or a service's three), and each one's default, arguments on and off, type (switch, text or name) and, for one the service keeps itself, its file (.live=), in M_OPT_DEFAULT, M_OPT_ON, M_OPT_OFF, M_OPT_TYPE and M_OPT_LIVE. In bash alone: each process started costs time on the Atom, and this is on the way to an app's window.
+declare -A M_OPT_DEFAULT M_OPT_ON M_OPT_OFF M_OPT_TYPE M_OPT_LIVE
 app_read() {
 	local LINE K N
 	M_EXEC="" M_BUILTIN="" M_DISPLAY="" M_ALLOW="" M_KIND="" M_MEMORY="" M_SAVER_ARGS="" M_OPTS=""
-	M_OPT_DEFAULT=() M_OPT_ON=() M_OPT_OFF=() M_OPT_TYPE=()
+	M_OPT_DEFAULT=() M_OPT_ON=() M_OPT_OFF=() M_OPT_TYPE=() M_OPT_LIVE=()
 	while IFS= read -r LINE || [ -n "$LINE" ]; do
 		LINE="${LINE%"${LINE##*[![:space:]]}"}"
 		[[ "$LINE" == \#* || "$LINE" != *=* ]] && continue
@@ -179,6 +179,7 @@ app_read() {
 					*.on) M_OPT_ON[${N%.on}]="${LINE#*=}" ;;
 					*.off) M_OPT_OFF[${N%.off}]="${LINE#*=}" ;;
 					*.type) M_OPT_TYPE[${N%.type}]="${LINE#*=}" ;;
+					*.live) [[ "${LINE#*=}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && M_OPT_LIVE[${N%.live}]="${LINE#*=}" ;;
 					*.*) ;; # its note, sprite's
 					*) [[ "$N" =~ ^[a-z0-9_]{1,23}$ && " $M_OPTS " != *" $N "* ]] && M_OPTS="${M_OPTS:+$M_OPTS }$N" ;;
 				esac
@@ -192,7 +193,7 @@ app_read() {
 # A typed option's value may be anything printable, up to 120 bytes (Sprite takes 120 characters, or 40 for a name), and doesn't start or end with a space
 OPT_TEXT_RE='^([^[:cntrl:][:space:]]([^[:cntrl:]]{0,118}[^[:cntrl:][:space:]])?)?$'
 
-# The arguments app $1's options add to its exec= (app_read's first), each by its setting in interface.txt (app.<id>.<name>=on|off) or its default (off if it hasn't one): into M_ARGS, with a space before each; and its typed options, those set, as systemd-run's --setenv=SPRITE_OPTION_<NAME>=<value>, into M_ENV
+# The arguments app $1's options add to its exec= (app_read's first), each by its setting (an app's in interface.txt, app.<id>.<name>=on|off; a service's in services.txt, <id>.<name>=) or its default (off if it hasn't one): into M_ARGS, with a space before each; and its typed options, those set, as systemd-run's --setenv=SPRITE_OPTION_<NAME>=<value>, into M_ENV. One a service keeps itself (.live=) isn't given, being in its own folder.
 app_option_args() {
 	local ID="$1" LINE N V
 	local -A SET=()
@@ -201,7 +202,12 @@ app_option_args() {
 	# Read once any set under way has written its change (set's lock, shared): an option switched in a tile's sheet is set and its app started again by two requests at once, and the start, reading first, started the app as it was (writing /boot takes a second or so)
 	exec 9>/run/sprite-helper-settings.lock
 	flock -s 9
-	if [ -r "$SETTINGS" ]; then
+	if [ "$M_KIND" = service ]; then
+		svc_txt_read
+		for N in $M_OPTS; do
+			[ -n "${SVC[${ID,,}.$N]+set}" ] && SET[$N]="${SVC[${ID,,}.$N]}"
+		done
+	elif [ -r "$SETTINGS" ]; then
 		while IFS= read -r LINE || [ -n "$LINE" ]; do
 			LINE="${LINE%"${LINE##*[![:space:]]}"}"
 			[[ "$LINE" == "app.$ID."*=* ]] || continue
@@ -211,10 +217,11 @@ app_option_args() {
 	fi
 	exec 9>&-
 	for N in $M_OPTS; do
+		[ -n "${M_OPT_LIVE[$N]:-}" ] && continue
 		case "${M_OPT_TYPE[$N]:-switch}" in
 			text|name)
 				V="${SET[$N]-${M_OPT_DEFAULT[$N]:-}}"
-				# (interface.txt can be edited on a computer: what's not as Sprite would set it is left out)
+				# (the settings can be edited on a computer, and what's not as Sprite would set it is left out)
 				[ -n "$V" ] && [[ "$V" =~ $OPT_TEXT_RE ]] && M_ENV+=(--setenv="SPRITE_OPTION_${N^^}=$V")
 				continue ;;
 		esac
@@ -342,7 +349,9 @@ app_start() {
 }
 
 # Services (see Services above). Each id is a manifest's file name, as an app's is.
-SVCOFF="/var/lib/sprite-services/off"
+SVCTXT="/boot/settings/services.txt"
+SVCTEMPLATE="/opt/sprite/share/sprite/services.txt"
+SVCOFF="/var/lib/sprite-services/off" # where a service switched off was marked before services.txt, moved into it once
 
 # The services installed: their ids, a line each
 services_list() {
@@ -354,6 +363,160 @@ services_list() {
 			[ "${M_KIND%"${M_KIND##*[![:space:]]}"}" = service ] && { f="${f##*/}"; echo "${f%.app}"; }
 		done
 	done | sort -u
+}
+
+# settings/services.txt (see Services above), read as sprite reads interface.txt (key=value lines, the key in any case, spaces and quotes round the value taken off, the last line for a key counting): into SVC, by its key in lower case
+declare -A SVC=()
+svc_txt_read() {
+	local LINE K V
+	SVC=()
+	[ -r "$SVCTXT" ] || return 0
+	while IFS= read -r LINE || [ -n "$LINE" ]; do
+		LINE="${LINE%$'\r'}"
+		[[ "$LINE" =~ ^[[:space:]]*([^#=[:space:]][^=]*)=(.*)$ ]] || continue
+		K="${BASH_REMATCH[1]}" V="${BASH_REMATCH[2]}"
+		K="${K%"${K##*[![:space:]]}"}"
+		while [[ "$V" == [[:space:]\"]* ]]; do V="${V:1}"; done
+		while [[ "$V" == *[[:space:]\"] ]]; do V="${V%?}"; done
+		SVC[${K,,}]=$V
+	done < "$SVCTXT"
+}
+
+# Whether service $1 is switched on, as svc_txt_read last read it: on, unless its line says off (or no, false or 0, as other settings take it)
+svc_on() {
+	local V="${SVC[${1,,}]:-on}"
+	case "${V,,}" in off|no|false|0) return 1 ;; esac
+	return 0
+}
+
+# Changes settings/services.txt (the template, if there isn't one yet), written once at the end, and only if it's changed; the caller holds the settings lock. Each argument is KEY=VALUE, a key set (each of its lines, however it's written by hand, replaced by one, or a line added at the end), or -KEY, its lines taken out, and those of the keys under it (-ID for all a service's, ID= and ID.<name>=).
+svc_txt_edit() {
+	local A LINE K D I SRC=/dev/null NEW SKIP
+	local -a SK=() SV=() DROP=()
+	local -A DONE=()
+	for A in "$@"; do
+		if [[ "$A" == -* ]]; then DROP+=("${A#-}"); else SK+=("${A%%=*}"); SV+=("${A#*=}"); fi
+	done
+	if [ -f "$SVCTXT" ]; then SRC=$SVCTXT; elif [ -f "$SVCTEMPLATE" ]; then SRC=$SVCTEMPLATE; fi
+	NEW=$(mktemp) || answer "error: no temporary file"
+	while IFS= read -r LINE || [ -n "$LINE" ]; do
+		LINE="${LINE%$'\r'}"
+		if [[ "$LINE" =~ ^[[:space:]]*([^#=[:space:]][^=]*)= ]]; then
+			K="${BASH_REMATCH[1]}"
+			K="${K%"${K##*[![:space:]]}"}"
+			K="${K,,}" SKIP=""
+			for D in "${DROP[@]}"; do [[ "$K" == "${D,,}" || "$K" == "${D,,}".* ]] && SKIP=1; done
+			[ -n "$SKIP" ] && continue
+			for I in "${!SK[@]}"; do
+				[ "$K" = "${SK[I],,}" ] || continue
+				[ -z "${DONE[$I]:-}" ] && printf '%s=%s\n' "${SK[I]}" "${SV[I]}"
+				DONE[$I]=1 SKIP=1
+			done
+			[ -n "$SKIP" ] && continue
+		fi
+		printf '%s\n' "$LINE"
+	done < "$SRC" > "$NEW"
+	for I in "${!SK[@]}"; do
+		[ -z "${DONE[$I]:-}" ] && printf '%s=%s\n' "${SK[I]}" "${SV[I]}" >> "$NEW"
+	done
+	if [ -f "$SVCTXT" ] && cmp -s "$NEW" "$SVCTXT"; then rm -f -- "${NEW:?}"; return 0; fi
+	boot_write "$NEW" "$SVCTXT"
+	rm -f -- "${NEW:?}"
+}
+
+# services.txt made, and kept up with the services installed, under the settings lock. The first time, it's made from the template with what was kept elsewhere before openframe-sprite 26.12.86: each service switched off (a file in /var/lib/sprite-services/off, then gone) and each service's settings (app.<id>.<name>= lines in interface.txt, then taken out there; one the service keeps itself now goes into its file, if it hasn't one). A service installed that hasn't a line gets one, on (or off, as it was before), with a line for each of its settings, as it had them or empty, so the file shows what can be set. An option the service keeps itself, written there by hand, is set in its file and the line taken out. Quick when there's nothing to do, as the Services tab asks every 3 s.
+svc_txt_init() {
+	local ID M N V LINE K FIRST=""
+	local -a EDITS=() GONE=() RENEW=()
+	local -A OLD=()
+	exec 7>/run/sprite-helper-settings.lock
+	flock 7
+	svc_txt_read
+	[ -f "$SVCTXT" ] || FIRST=1
+	# settings from interface.txt (a service's only are moved)
+	if [ -r "$SETTINGS" ] && grep -qi '^[[:space:]]*app\.' "$SETTINGS"; then
+		while IFS= read -r LINE || [ -n "$LINE" ]; do
+			LINE="${LINE%$'\r'}"
+			[[ "$LINE" =~ ^[[:space:]]*[Aa][Pp][Pp]\.([^=[:space:]]+)[[:space:]]*=(.*)$ ]] || continue
+			K="${BASH_REMATCH[1],,}" V="${BASH_REMATCH[2]}"
+			while [[ "$V" == [[:space:]\"]* ]]; do V="${V:1}"; done
+			while [[ "$V" == *[[:space:]\"] ]]; do V="${V%?}"; done
+			OLD[$K]=$V
+		done < "$SETTINGS"
+	fi
+	while read -r ID; do
+		[ -n "$ID" ] || continue
+		M=$(app_manifest "$ID") && app_read "$M" || continue
+		for N in $M_OPTS; do
+			[ -n "${OLD[${ID,,}.$N]+set}" ] && GONE+=("app.$ID.$N")
+			# one it keeps itself, written in services.txt (by hand, on a computer): set, as Settings sets it, and the line taken out
+			if [ -n "${M_OPT_LIVE[$N]:-}" ] && [ -n "${SVC[${ID,,}.$N]+set}" ]; then
+				V="${SVC[${ID,,}.$N]}"
+				[[ -n "$V" && "$V" =~ $OPT_TEXT_RE ]] && svc_live_write "$ID" "$N" "$V" && RENEW+=("$ID")
+				EDITS+=("-$ID.$N")
+			fi
+		done
+		[ -n "${SVC[${ID,,}]+set}" ] && continue
+		if [ -e "$SVCOFF/$ID" ]; then EDITS+=("$ID=off"); else EDITS+=("$ID=on"); fi
+		for N in $M_OPTS; do
+			if [ -n "${M_OPT_LIVE[$N]:-}" ]; then
+				# one the service keeps itself now: one set before goes into its file, unless it has one of its own already
+				V="${OLD[${ID,,}.$N]:-}"
+				[[ -n "$V" && "$V" =~ $OPT_TEXT_RE ]] && M=$(svc_live_path "$ID" "$N") && [ ! -e "$M" ] && [ ! -L "$M" ] && svc_live_write "$ID" "$N" "$V"
+				continue
+			fi
+			EDITS+=("$ID.$N=${OLD[${ID,,}.$N]:-}")
+		done
+	done < <(services_list)
+	if [ ${#EDITS[@]} -gt 0 ] || [ -n "$FIRST" ]; then
+		svc_txt_edit "${EDITS[@]}"
+		svc_txt_read
+	fi
+	[ -d "$SVCOFF" ] && rm -rf -- "${SVCOFF:?}"
+	if [ ${#GONE[@]} -gt 0 ] && [ -f "$SETTINGS" ]; then
+		M=$(mktemp) || answer "error: no temporary file"
+		awk -v gone="$(printf '%s\n' "${GONE[@]}")" 'BEGIN { n = split(tolower(gone), g, "\n"); for (i = 1; i <= n; i++) if (g[i] != "") drop[g[i]] = 1 }
+			{ l = $0; sub(/\r$/, "", l); k = l; sub(/=.*/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", k) }
+			index(l, "=") && (tolower(k) in drop) { next } { print }' "$SETTINGS" > "$M"
+		boot_write "$M" "$SETTINGS"
+		rm -f -- "${M:?}"
+	fi
+	exec 7>&-
+	# (and a service running is started again with what's been set)
+	for ID in "${RENEW[@]}"; do
+		[ "$(systemctl show -P ActiveState "sprite-service-$ID.service" 2>/dev/null)" = active ] || continue
+		systemctl stop "sprite-service-$ID.service" 2>/dev/null
+		service_start "$ID"
+	done
+}
+
+# The file a service keeps option $2's value in itself (manifest: option.<name>.live=<file>), in its own folder, as app_read last read its manifest; or nothing
+svc_live_path() {
+	local F="${M_OPT_LIVE[$2]:-}"
+	[ -n "$F" ] || return 1
+	echo "/var/lib/private/sprite-apps/$1/$F"
+}
+
+# What it holds now: its first line, printable only, up to 120 bytes. Never through a link (the service could put one there to have root read something else for it), and never waiting on anything but a file.
+svc_live_read() {
+	local F
+	F=$(svc_live_path "$1" "$2") || return 0
+	[ -f "$F" ] && [ ! -L "$F" ] || return 0
+	dd if="$F" iflag=nofollow,nonblock bs=512 count=1 2>/dev/null | head -n 1 | tr -d '[:cntrl:]' | head -c 120
+}
+
+# Sets it, as the owner typed it, for the service to take as it next starts. It's written alongside and moved over the file, so nothing the service put there is written through, and given to the folder's owner, the service's user, to change again itself. Empty takes it away, so the service goes back to its own.
+svc_live_write() {
+	local F D T
+	F=$(svc_live_path "$1" "$2") || answer "error: unknown setting"
+	D="${F%/*}"
+	if [ -z "$3" ]; then rm -f -- "${F:?}"; return 0; fi
+	mkdir -p -m 0700 "$D" || answer "error: no folder for $1"
+	T=$(mktemp "$D/.sprite.XXXXXX") || answer "error: no temporary file"
+	if ! { printf '%s' "$3" > "$T" && chown --reference="$D" "$T" && chmod 600 "$T" && mv -f "$T" "$F"; }; then
+		rm -f -- "${T:?}"
+		answer "error: writing $F failed"
+	fi
 }
 
 # Start service $1, unless it's running already (quietly: at boot, and after an install, a failure is the service's own, which its status shows)
@@ -377,7 +540,8 @@ service_start() {
 }
 
 service_status() {
-	local ID UNIT STATE MEM
+	local ID UNIT STATE MEM M N V ON
+	svc_txt_init
 	while read -r ID; do
 		[ -n "$ID" ] || continue
 		UNIT="sprite-service-$ID.service"
@@ -385,7 +549,19 @@ service_status() {
 		# its own memory (anon), not its cgroup's whole (MemoryCurrent), which counts the files it has read too, cached and given back as soon as anything needs the room: Lyrion's 70 MB looked like 240
 		MEM=$(awk '$1 == "anon" { print $2 }' "/sys/fs/cgroup/system.slice/$UNIT/memory.stat" 2>/dev/null)
 		[[ "$MEM" =~ ^[0-9]+$ ]] || MEM=0
-		echo "$ID ${STATE:-inactive} $([ -e "$SVCOFF/$ID" ] && echo off || echo on) $(( MEM / 1048576 ))"
+		if svc_on "$ID"; then ON=on; else ON=off; fi
+		echo "$ID ${STATE:-inactive} $ON $(( MEM / 1048576 ))"
+		# and its settings, as the cog shows them, opt <id> <name> <value>: the value as it's set in services.txt (empty for its default), or as the service keeps it itself
+		M=$(app_manifest "$ID") && app_read "$M" || continue
+		for N in $M_OPTS; do
+			if [ -n "${M_OPT_LIVE[$N]:-}" ]; then V=$(svc_live_read "$ID" "$N")
+			else V="${SVC[${ID,,}.$N]:-}"; fi
+			case "${M_OPT_TYPE[$N]:-switch}" in
+				text|name) [[ "$V" =~ $OPT_TEXT_RE ]] || V="" ;;
+				*) V="${V,,}"; [[ "$V" =~ ^(on|off)$ ]] || V="" ;;
+			esac
+			echo "opt $ID $N $V"
+		done
 	done < <(services_list)
 }
 
@@ -496,8 +672,9 @@ shop_job() {
 				apt-get -q -o DPkg::Lock::Timeout=300 update >>"$SHOPDIR/log" 2>&1
 				shop_apt 10 100 install --no-install-recommends --no-remove "$PKG" || shop_fail "$(shop_reason)"
 			fi
-			# a service starts now (and again, newer, after an update), unless it's been switched off
-			if [ ! -e "$SVCOFF/$SHOP_ID" ] && services_list | grep -qFx -- "$SHOP_ID"; then
+			# a service gets its lines in services.txt, and starts now (and again, newer, after an update), unless it's been switched off
+			svc_txt_init
+			if services_list | grep -qFx -- "$SHOP_ID" && svc_on "$SHOP_ID"; then
 				systemctl stop "sprite-service-$SHOP_ID.service" 2>/dev/null
 				service_start "$SHOP_ID" || true
 			fi
@@ -524,8 +701,14 @@ shop_job() {
 				[ "$WAS" = active ] && { service_start "$SHOP_ID" || true; }
 				shop_fail "$REASON"
 			fi
-			# gone: its switch with it, and stopped again in case it was started in the meantime (a switch, the boot's start), before its folder goes
-			rm -f -- "$SVCOFF/$SHOP_ID"
+			# gone: its lines in services.txt with it (unless a manifest of the same id is still there, installed by hand), and stopped again in case it was started in the meantime (a switch, the boot's start), before its folder goes
+			if ! app_manifest "$SHOP_ID" >/dev/null; then
+				exec 7>/run/sprite-helper-settings.lock
+				flock 7
+				svc_txt_read
+				[ -n "${SVC[${SHOP_ID,,}]+set}" ] && svc_txt_edit "-$SHOP_ID"
+				exec 7>&-
+			fi
 			systemctl stop "sprite-app-$SHOP_ID.service" "sprite-service-$SHOP_ID.service" 2>/dev/null
 			# Those still unneeded now, and only if removing them takes nothing else. (Left installed if not, or if this fails: they do no harm.)
 			AFTER=$(apt-get -s -q autoremove 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
@@ -634,8 +817,24 @@ case "$CMD" in
 					text|name) RE=$OPT_TEXT_RE ;;
 					*) RE='^(on|off)?$' ;;
 				esac
-				# a service's, while it runs: started again with it, once it's written
-				[ "$M_KIND" = service ] && RESTART=$ID ;;
+				# A service's goes into services.txt (<id>.<name>=), or, one it keeps itself, into its file in its folder, and a service that's running is started again with it.
+				if [ "$M_KIND" = service ]; then
+					[[ "$VAL" =~ $RE ]] || answer "error: bad value for $KEY"
+					svc_txt_init
+					if [ -n "${M_OPT_LIVE[$N]:-}" ]; then
+						svc_live_write "$ID" "$N" "$VAL"
+					else
+						exec 7>/run/sprite-helper-settings.lock
+						flock 7
+						svc_txt_edit "$ID.$N=$VAL"
+						exec 7>&-
+					fi
+					if [ "$(systemctl show -P ActiveState "sprite-service-$ID.service" 2>/dev/null)" = active ]; then
+						systemctl stop "sprite-service-$ID.service" 2>/dev/null
+						service_start "$ID" || answer "error: $ID didn't start"
+					fi
+					answer ok
+				fi ;;
 			*) answer "error: unknown setting" ;;
 		esac
 		[[ "$VAL" =~ $RE ]] || answer "error: bad value for $KEY"
@@ -781,14 +980,18 @@ case "$CMD" in
 		ID="${ARG%% *}" ON="${ARG#* }"
 		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad service id"
 		services_list | grep -qFx -- "$ID" || answer "error: no service $ID"
+		case "$ON" in on|off) ;; *) answer "error: service-set takes on or off" ;; esac
+		svc_txt_init
+		# (into services.txt, synced, so a power cut just after doesn't switch it back)
+		exec 7>/run/sprite-helper-settings.lock
+		flock 7
+		svc_txt_edit "$ID=$ON"
+		exec 7>&-
 		case "$ON" in
 			on)
-				rm -f -- "$SVCOFF/$ID" && sync "$SVCOFF"
 				service_start "$ID" || answer "error: $ID didn't start"
 				;;
 			off)
-				# (synced, so a power cut just after doesn't switch it back on)
-				mkdir -p "$SVCOFF" && touch "$SVCOFF/$ID" && sync "$SVCOFF/$ID" "$SVCOFF" || answer "error: couldn't switch $ID off"
 				systemctl stop "sprite-service-$ID.service" 2>/dev/null
 				systemctl reset-failed "sprite-service-$ID.service" 2>/dev/null
 				;;
@@ -851,8 +1054,9 @@ case "$CMD" in
 		answer ok
 		;;
 	services-boot)
+		svc_txt_init
 		while read -r ID; do
-			[ -n "$ID" ] && [ ! -e "$SVCOFF/$ID" ] && service_start "$ID"
+			[ -n "$ID" ] && svc_on "$ID" && service_start "$ID"
 		done < <(services_list)
 		answer ok
 		;;

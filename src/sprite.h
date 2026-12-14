@@ -82,7 +82,7 @@ struct sprite_app {
 	bool as_saver;      // its next start is as the screensaver
 	bool service;       // a service (manifest: kind=service): no tile, runs in the background, started by the helper (not sprite), switched on and off in Settings, Services
 	int web;            // a service's own web page, on this port (manifest: web=9000), shown in Services as an address and a QR code; 0 if none
-	struct sprite_app_option { // switches of its own in its tile's sheet, or a service's in its settings (manifest: option.<name>=<label>, with .note= and .default=on|off; the helper adds .on= or .off='s arguments to exec=), as set in settings/interface.txt (app.<id>.<name>=on|off), or their defaults; or, with .type=text or name, something typed (a service's only, for now), which the helper gives it as SPRITE_OPTION_<NAME>
+	struct sprite_app_option { // switches of its own in its tile's sheet, or a service's in its settings (manifest: option.<name>=<label>, with .note= and .default=on|off; the helper adds .on= or .off='s arguments to exec=), as set in settings/interface.txt (app.<id>.<name>=on|off; a service's in settings/services.txt, which the Services tab has from the helper), or their defaults; or, with .type=text or name, something typed (a service's only, for now), which the helper gives it as SPRITE_OPTION_<NAME>
 		char name[24];
 		char label[64];  // (40 characters, some perhaps of two bytes)
 		char note[256];   // (120)
@@ -118,8 +118,6 @@ bool apps_sandboxed(void);                    // apps start through the helper, 
 void apps_launch(struct sprite_app *app);
 bool apps_option(const struct sprite_app *app, int i); // its option i, on or off
 void apps_set_option(struct sprite_app *app, int i, bool on); // saved, and the app restarted behind what's showing if it's running (a service, by the helper)
-const char *apps_option_text(const struct sprite_app *app, int i); // its typed option i, "" if none
-void apps_set_option_text(struct sprite_app *app, int i, const char *text); // saved, as apps_set_option
 bool apps_reap(void);                         // collect exited apps; true if any app changed
 void apps_set_env(const char *wayland_display, const char *x_display);
 void apps_x11_ready(bool ready);              // the X keeper has (or no longer has) opened X to apps

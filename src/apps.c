@@ -22,11 +22,13 @@
 //   option.remote.note=Anyone on your network can control it.   (a line or two under it)
 //   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)
 //   option.remote.off=-e -1                    (arguments the helper adds to exec= while it's off, or .on= while it's on)
-//                        set in settings/interface.txt as app.<id>.<name>=on|off)
+//                        set in settings/interface.txt as app.<id>.<name>=on|off; a service's are in settings/services.txt,
+//                        as <id>.<name>=, which the helper reads and writes, and Sprite has from its service-status)
 //   option.name.type=name   (typed, not a switch: text, or name, for a name that's the OpenFrame's own while it's empty; a service's
 //                        only for now, in its settings in Services; given to it as SPRITE_OPTION_NAME, and not at all while empty;
 //                        up to 120 characters typed, or 40 for a name)
 //   option.server.empty=Found on the network   (what a typed one shows while it's empty, in place of None)
+//   option.name.live=player-name   (one the service keeps itself, in this file in its folder, as it can change: Lyrion renaming its player; the helper's)
 // Comments go on lines of their own.
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -533,23 +535,6 @@ void apps_set_option(struct sprite_app *a, int i, bool on) {
 	settings_set(key, on ? "on" : "off");
 	wlr_log(WLR_INFO, "%s: %s %s", a->name, a->options[i].label, on ? "on" : "off");
 	if (a->pid > 0) apps_restart(a, true); // the helper gives it its arguments as it starts
-}
-
-const char *apps_option_text(const struct sprite_app *a, int i) {
-	if (i < 0 || i >= a->n_options || !a->options[i].text) return "";
-	char key[96];
-	option_key(a, i, key, sizeof key);
-	const char *v = settings_get(key);
-	return v ? v : "";
-}
-
-void apps_set_option_text(struct sprite_app *a, int i, const char *text) {
-	if (i < 0 || i >= a->n_options || !a->options[i].text) return;
-	char key[96];
-	option_key(a, i, key, sizeof key);
-	settings_set(key, text);
-	wlr_log(WLR_INFO, "%s: %s set", a->name, a->options[i].label);
-	if (a->pid > 0) apps_restart(a, true);
 }
 
 void apps_set_autostart(struct sprite_app *app, bool on) {

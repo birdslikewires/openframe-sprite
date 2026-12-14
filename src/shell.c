@@ -8691,6 +8691,11 @@ void shell_init(void *pixels) {
 static lv_obj_t *svc_panel;
 static struct svc_state { char id[64], state[16]; bool on; int mem_mb; } svc_st[SVC_MAX];
 static int n_svc_st;
+// each service's options as the helper says they are (service-status' opt lines): as settings/services.txt has them, or, one a service keeps itself (Squeezelite's name, which Lyrion can change), as it has it now. Empty is its default.
+#define SVC_OPT_MAX (SVC_MAX * APP_OPTIONS)
+static struct svc_opt { char id[64], name[24], value[128]; } svc_opt[SVC_OPT_MAX];
+static int n_svc_opt;
+static int svc_opt_saving; // options being set, not yet done: a status meanwhile may be from before, so leaves them as they are
 static bool svc_known, svc_asking, svc_ask_again;
 static uint32_t svc_sig;   // a hash of what the panel shows (but the memory), so it's built again only when that changes (0: build it)
 static char svc_ip[48];    // the address its web pages are at, as of the last poll
@@ -8758,6 +8763,7 @@ static void music_status_done(char *reply, void *data) {
 	services_render();
 }
 
+static void svc_opts_follow(void);
 static void svc_status_done(char *reply, void *data) {
 	svc_asking = false;
 	// asked before a switch's change was done: perhaps from before it, so asked again
@@ -8765,7 +8771,20 @@ static void svc_status_done(char *reply, void *data) {
 	const char *st = helper_reply_status(reply);
 	if (strcmp(st, "ok")) return;
 	n_svc_st = 0;
+	if (!svc_opt_saving) n_svc_opt = 0;
 	for (char *save = NULL, *line = strtok_r(reply, "\n", &save); line && n_svc_st < SVC_MAX; line = strtok_r(NULL, "\n", &save)) {
+		if (!strncmp(line, "opt ", 4)) { // opt <id> <name> <value, perhaps with spaces, or none>
+			char *id = line + 4, *name = strchr(id, ' '), *value;
+			if (svc_opt_saving || !name || n_svc_opt == SVC_OPT_MAX) continue;
+			*name++ = 0;
+			value = strchr(name, ' ');
+			if (value) *value++ = 0;
+			struct svc_opt *o = &svc_opt[n_svc_opt++];
+			snprintf(o->id, sizeof o->id, "%s", id);
+			snprintf(o->name, sizeof o->name, "%s", name);
+			snprintf(o->value, sizeof o->value, "%s", value ? value : "");
+			continue;
+		}
 		struct svc_state *v = &svc_st[n_svc_st];
 		char on[8];
 		if (sscanf(line, "%63s %15s %7s %d", v->id, v->state, on, &v->mem_mb) == 4) {
@@ -8775,10 +8794,12 @@ static void svc_status_done(char *reply, void *data) {
 	}
 	svc_known = true;
 	services_render();
+	svc_opts_follow();
 }
 
 // Done: built again from a status asked for after it (one already on its way may be from before), with the switch as it now is, and usable again
 static void svc_set_done(char *reply, void *data) {
+	if (data && svc_opt_saving > 0) svc_opt_saving--; // (an option's)
 	const char *st = helper_reply_status(reply);
 	if (strcmp(st, "ok")) late_dialog(STR_SERVICES_NOT_CHANGED, reason_text(st));
 	svc_pending[0] = 0;
@@ -8824,9 +8845,50 @@ static void svc_own_name(char *o, size_t n) {
 	snprintf(o, n, "%s", strcmp(name, "openframe") ? name : "OpenFrame");
 }
 
+// Option i of service a as the helper last said it is (svc_opt), or "" for its default
+static struct svc_opt *svc_opt_find(const struct sprite_app *a, int i) {
+	for (int k = 0; k < n_svc_opt; k++)
+		if (!strcmp(svc_opt[k].id, a->id) && !strcmp(svc_opt[k].name, a->options[i].name)) return &svc_opt[k];
+	return NULL;
+}
+
+static const char *svc_opt_value(const struct sprite_app *a, int i) {
+	const struct svc_opt *o = i >= 0 && i < a->n_options ? svc_opt_find(a, i) : NULL;
+	return o ? o->value : "";
+}
+
+static bool svc_opt_on(const struct sprite_app *a, int i) {
+	const char *v = svc_opt_value(a, i);
+	return v[0] ? !strcmp(v, "on") : a->options[i].on_default;
+}
+
+// A name that's the OpenFrame's own, or empty (which means it): either way the OpenFrame's
+static bool svc_is_own_name(const char *v) {
+	char own[96];
+	if (!v[0]) return true;
+	svc_own_name(own, sizeof own);
+	return !strcmp(v, own);
+}
+
+// Sets it, through the helper, which writes it (services.txt, or the service's own file) and starts the service again if it's running; kept here too at once, for the settings to show till the next status
+static void svc_opt_set(const struct sprite_app *a, int i, const char *v) {
+	if (i < 0 || i >= a->n_options) return;
+	struct svc_opt *o = svc_opt_find(a, i);
+	if (!o && n_svc_opt < SVC_OPT_MAX) {
+		o = &svc_opt[n_svc_opt++];
+		snprintf(o->id, sizeof o->id, "%s", a->id);
+		snprintf(o->name, sizeof o->name, "%s", a->options[i].name);
+	}
+	if (o) snprintf(o->value, sizeof o->value, "%s", v);
+	char req[320];
+	snprintf(req, sizeof req, "set app.%s.%s %s\n", a->id, a->options[i].name, v);
+	svc_opt_saving++;
+	helper_request(req, svc_set_done, (void *)1);
+}
+
 static void svc_opt_switch(lv_event_t *e) {
 	struct sprite_app *a = svc_app(svc_opts_id);
-	if (a) apps_set_option(a, (int)(intptr_t)lv_event_get_user_data(e), lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	if (a) svc_opt_set(a, (int)(intptr_t)lv_event_get_user_data(e), lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED) ? "on" : "off");
 }
 
 static void svc_opt_type(lv_event_t *e) {
@@ -8840,7 +8902,7 @@ static void svc_opt_type(lv_event_t *e) {
 	entry_opt_name = o->own_name;
 	snprintf(entry_opt_hint, sizeof entry_opt_hint, "%s", o->note[0] ? o->note : o->own_name ? STR_SERVICES_OWN_NAME_HINT : "");
 	char v[128];
-	snprintf(v, sizeof v, "%s", apps_option_text(a, i));
+	snprintf(v, sizeof v, "%s", svc_opt_value(a, i));
 	if (!v[0] && o->own_name) svc_own_name(v, sizeof v); // the name it has, to change
 	open_entry(ENTRY_OPTION, v);
 }
@@ -8856,10 +8918,50 @@ static void svc_opt_save(const char *text) {
 	// the OpenFrame's own name, as it was: kept empty, so it carries on following the OpenFrame's name
 	svc_own_name(own, sizeof own);
 	if (a->options[svc_opts_i].own_name && !strcmp(v, own)) v[0] = 0;
-	if (strcmp(v, apps_option_text(a, svc_opts_i))) {
-		apps_set_option_text(a, svc_opts_i, v);
+	const char *was = svc_opt_value(a, svc_opts_i);
+	if (a->options[svc_opts_i].own_name ? (svc_is_own_name(v) != svc_is_own_name(was) || (!svc_is_own_name(v) && strcmp(v, was))) : strcmp(v, was) != 0) {
+		svc_opt_set(a, svc_opts_i, v);
 		show_toast(STR_SERVICES_SAVED, 2500);
 	}
+}
+
+// What a typed option's row says it is now: as it's set, or what empty means. Something typed that isn't a name (a line of a program's own options, say) on one line, ending in ... if it's longer: wrapped, it broke after a hyphen, splitting -o from its o. It's there in full to change, a tap away.
+static void svc_opt_value_label(lv_obj_t *l2, const struct sprite_app *a, int i) {
+	const struct sprite_app_option *o = &a->options[i];
+	char v[192];
+	const char *set = svc_opt_value(a, i);
+	if (o->own_name && svc_is_own_name(set)) set = ""; // (as it is now, the OpenFrame's: said so)
+	if (set[0]) snprintf(v, sizeof v, "%s", set);
+	else if (o->own_name) {
+		char own[96];
+		svc_own_name(own, sizeof own);
+		snprintf(v, sizeof v, STR_SERVICES_OWN_NAME, own);
+	} else snprintf(v, sizeof v, "%s", o->empty[0] ? o->empty : STR_COMMON_NONE);
+	if (!strcmp(lv_label_get_text(l2), v)) return;
+	lv_label_set_text(l2, v);
+	if (set[0] && !o->own_name) {
+		lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
+		lv_obj_set_height(l2, lv_font_get_line_height(&pkg_font_16));
+	} else {
+		lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
+		lv_obj_set_height(l2, LV_SIZE_CONTENT);
+	}
+}
+
+// The value labels of the settings showing, by option, to follow what the service changes itself (Lyrion renaming Squeezelite) while they're open; each forgotten as it goes
+static lv_obj_t *svc_opt_labels[APP_OPTIONS];
+
+static void svc_opt_label_gone(lv_event_t *e) {
+	lv_obj_t *l = lv_event_get_target(e);
+	for (int i = 0; i < APP_OPTIONS; i++)
+		if (svc_opt_labels[i] == l) svc_opt_labels[i] = NULL;
+}
+
+static void svc_opts_follow(void) {
+	struct sprite_app *a = svc_app(svc_opts_id);
+	if (!a) return;
+	for (int i = 0; i < a->n_options && i < APP_OPTIONS; i++)
+		if (svc_opt_labels[i]) svc_opt_value_label(svc_opt_labels[i], a, i);
 }
 
 // A typed option's row: its name, what it is now under it, and a chevron
@@ -8894,24 +8996,16 @@ static void svc_opt_row(lv_obj_t *card, const struct sprite_app *a, int i) {
 	lv_obj_set_width(l1, LV_PCT(100));
 	lv_obj_set_style_text_font(l1, &pkg_font_20, 0);
 	lv_obj_set_style_text_color(l1, lv_color_hex(C_TEXT), 0);
-	char v[192];
-	const char *set = apps_option_text(a, i);
-	if (set[0]) snprintf(v, sizeof v, "%s", set);
-	else if (o->own_name) {
-		char own[96];
-		svc_own_name(own, sizeof own);
-		snprintf(v, sizeof v, STR_SERVICES_OWN_NAME, own);
-	} else snprintf(v, sizeof v, "%s", o->empty[0] ? o->empty : STR_COMMON_NONE);
 	lv_obj_t *l2 = lv_label_create(text);
-	lv_label_set_text(l2, v);
+	lv_label_set_text(l2, "");
 	lv_obj_set_width(l2, LV_PCT(100));
 	lv_obj_set_style_text_font(l2, &pkg_font_16, 0);
-	// Something typed that isn't a name (a line of a program's own options, say) on one line, ending in ... if it's longer: wrapped, it broke after a hyphen, splitting -o from its o. It's there in full to change, a tap away.
-	if (set[0] && !o->own_name) {
-		lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
-		lv_obj_set_height(l2, lv_font_get_line_height(&pkg_font_16));
-	} else lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
+	svc_opt_value_label(l2, a, i);
 	lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
+	if (i < APP_OPTIONS) {
+		svc_opt_labels[i] = l2;
+		lv_obj_add_event_cb(l2, svc_opt_label_gone, LV_EVENT_DELETE, NULL);
+	}
 	lv_obj_t *box = lv_obj_create(r);
 	lv_obj_remove_style_all(box);
 	lv_obj_set_size(box, 32, 32);
@@ -8933,7 +9027,7 @@ static void svc_cog_clicked(lv_event_t *e) {
 	lv_obj_set_style_text_font(lv_obj_get_child(card, 0), &pkg_font_28, 0); // its title, the service's name
 	for (int i = 0; i < a->n_options; i++) {
 		if (a->options[i].text) svc_opt_row(card, a, i);
-		else sheet_switch(card, a->options[i].label, a->options[i].note, apps_option(a, i), svc_opt_switch, (void *)(intptr_t)i);
+		else sheet_switch(card, a->options[i].label, a->options[i].note, svc_opt_on(a, i), svc_opt_switch, (void *)(intptr_t)i);
 	}
 	dialog_button(card, STR_SERVICES_DONE, BUTTON_MAIN, dialog_cancel, NULL);
 	sprite_lvgl_kick();
