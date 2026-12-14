@@ -1,0 +1,9 @@
+# A service allowed to rename the OpenFrame for music (its manifest's allow=name: Squeezelite, when Lyrion
+# renames its player) asks to by putting the name in a file named rename in its own folder. Started
+# by sprite-helper with the service; sprite-service-name@.service hands the request to the helper.
+[Unit]
+Description=Rename requests from sprite service %i
+
+[Path]
+PathExists=/var/lib/private/sprite-apps/%i/rename
+Unit=sprite-service-name@%i.service

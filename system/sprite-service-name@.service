@@ -1,0 +1,10 @@
+# The OpenFrame's name for music set as service %i asks (sprite-service-name@.path): sprite-helper's
+# service-name request checks it may, takes the file away and applies the name.
+[Unit]
+Description=Rename request from sprite service %i
+
+[Service]
+Type=oneshot
+# (the helper may wait up to 30 s, as a service asking again and again is held to a name every 30 s)
+TimeoutStartSec=90
+ExecStart=/bin/sh -c 'echo "service-name $1" | /opt/sprite/libexec/sprite-helper' sh %i

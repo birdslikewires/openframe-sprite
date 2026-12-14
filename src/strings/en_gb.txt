@@ -104,7 +104,7 @@ shop.head.games = GAMES
 shop.head.services = SERVICES
 shop.head.screensavers = SCREENSAVERS
 # Under the services' heading
-shop.services_note = A service runs in the background, whatever is on the screen. Once installed, switch it on or off in Settings, on the Services tab.
+shop.services_note = A service runs in the background. Once installed, switch it on or off in Settings, on the Services tab.
 # Under the screensavers' heading
 shop.savers_note = A screensaver shows when the OpenFrame has been left alone for a while. Once installed, choose one in Settings, on the Display tab.
 # At the top of the Installed tab
@@ -138,7 +138,8 @@ shop.uses.microphone = This app can use audio inputs (if present).
 shop.uses.music = This app can read the music on USB drives and network shares.
 shop.uses.media = This app can see and change the photos and files kept on the OpenFrame, read USB drives and network shares, and copy to USB drives.
 shop.uses.lowports = This app can open network ports below 1024, which usually only the system can.
-shop.uses.background = This app keeps running in the background, whatever is on the screen.
+shop.uses.name = This app can change the OpenFrame's name for services, when it's renamed in another app.
+shop.uses.background = This app keeps running in the background.
 # An app's page: where to ask about it. %s is the app's name
 shop.head.help = HELP AND QUESTIONS
 shop.help_note = For help with %s, scan this code with a phone to find the community who make and use it.
@@ -421,13 +422,15 @@ wifi.connect = Connect
 entry.network_name = The network's name
 entry.ssh_password = A password for logging in
 entry.device_name = A name for this OpenFrame
+entry.player_name = A name for services
 # %s is the network
 entry.password_for = Password for %s
 # Under the box
 entry.network_name.hint = Exactly as it's written, capitals and all
 entry.wifi_password.hint = 8 to 63 characters, or none for an open network
 entry.ssh_password.hint = For logging in as "of" over SSH, 8 to 64 characters
-entry.device_name.hint = Any name, such as Kitchen. Leave it empty for openframe
+entry.device_name.hint = Any name, such as Kitchen. Leave it empty for openframe and the end of its MAC address
+entry.player_name.hint = As AirPlay and Lyrion show it, such as Kitchen. Leave it empty for OpenFrame and the end of its MAC address
 entry.password.hint = 8 to 63 characters
 # The keyboard's button
 entry.next = Next
@@ -828,7 +831,7 @@ power.will_off = The OpenFrame will power off once the update has finished
 # Heading
 services.head = SERVICES
 # Under it, with services installed
-services.note = These keep running in the background, whatever is on the screen.
+services.note = These keep running in the background.
 # With none installed
 services.none = Nothing here yet. Services, such as a music server, run in the background. You'll find them in the Shop.
 # Button
@@ -852,6 +855,10 @@ services.own_name = %s, as named in About
 services.own_name.hint = Leave it empty to use the OpenFrame's name
 # Toast, when a setting's been changed
 services.saved = Saved
+# Heading, at the top of Services, the name the services below go by
+services.player.head = NAME FOR SERVICES
+# Under that name
+services.player.note = Renaming the OpenFrame on a running service also changes it here.
 
 # Heading, under the services, for the music they can play
 music.head = MUSIC

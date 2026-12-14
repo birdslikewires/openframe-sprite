@@ -362,6 +362,7 @@ bool sysinfo_backlight_auto(void);
 void sysinfo_set_backlight(const char *arg);  // "0".."100" or "auto", runs of-backlight
 bool sysinfo_backlight_request(const char *req); // "show N", "resume", a level..., straight to its service
 void sysinfo_name(char *name, size_t n, char *host, size_t hn); // as written (pretty), and the hostname
+void sysinfo_player(char *name, size_t n); // its name for music (AirPlay, Lyrion): /etc/openframe/player-name
 // The About tab's details, each ready to show (sysinfo_about); empty where there's none
 struct sprite_about {
 	char model[48], firmware[96], cpu[64], memory[48], storage[80];

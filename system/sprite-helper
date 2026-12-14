@@ -17,7 +17,7 @@
 ##    app-pause <id> on|off  hold a running app still (SIGSTOP to all its processes: the screensaver while the screen's off, its last picture left on it), or let it go on (SIGCONT, which an app may take as its cue that time has passed). A paused app still stops, as systemd follows its SIGTERM with SIGCONT
 ##    ssh-status            logging in as "of", as key=value lines, then "ok": password=none (it has none: SSH needs a key, and sudo can't be used), password=shared (still "joggler", which every unit used to have) or password=set; and keys=<number of authorized keys>. Never the password or its hash.
 ##    ssh-password          set the password of "of": the request line, then a line with the password (8 to 64 characters, no control characters), and start the SSH server, which images keep off until someone can log in
-##    name-set              the OpenFrame's name: the request line, then a line with the name (up to 64 characters, any but control characters; empty for openframe), into settings/name.txt, which openframe-scripts' name-settings then applies (the hostname made from it, and the name kept as written)
+##    name-set              the OpenFrame's name: the request line, then a line with the name (up to 64 characters, any but control characters; empty for the default, OpenFrame and the end of its MAC address, OpenFrame-C3F3), into settings/name.txt, which openframe-scripts' name-settings then applies (the hostname made from it, and the name kept as written)
 ##    test-set              a test unit or not: the request line, then a line with yes or no, into settings/test.txt (testing=), which openframe-scripts' test-settings then applies (the testing suites in apt's sources, or not). Undocumented: About's System line, tapped seven times
 ##    audio-status          where the sound goes, as openframe-scripts' of-audio status prints it (the cards, the one in use, direct, its volume control), then "ok"
 ##    audio-set             the request line, then a line with output=builtin or a DAC's vid:pid, direct=yes|no, alarms=yes|no and/or mixer_rate=44100|48000: of-audio set
@@ -43,6 +43,8 @@
 ##    shop-remove <id>      remove app <id>, what only it needed, and what it kept, the same way
 ##    service-status        each service installed (an app with kind=service), a line each: <id> <state> <on|off> <MB>, its unit's ActiveState (inactive if it has none), whether it's switched on, and the memory it's using (its own, not the files it has cached); after each, a line for each of its options, opt <id> <name> <value>, as services.txt has it (empty for its default), or as the service keeps it itself; then "ok"
 ##    service-set <id> on|off switch a service on (started now, and at each boot) or off (stopped, and left stopped), in settings/services.txt (<id>=on|off)
+##    player-set            the OpenFrame's name for music, which AirPlay, Lyrion and other music services show, apart from its name (name-set): as name-set, into name.txt's player= (empty for the default, OpenFrame-C3F3), which name-settings writes to /etc/openframe/player-name for them
+##    service-name <id>     a service allowed to rename the OpenFrame's music name (allow=name: Squeezelite, when Lyrion renames its player) asks to, with a file named rename in its own folder, holding the name: it's taken away, and the name for music set so, as player-set does. Sent by sprite-service-name@<id>.path, which the helper starts with the service, as that file appears
 ##    service-restart <id>  start a service that's running again, which ends what it's playing (Now Playing's: AirPlay, when something else starts playing); one that isn't running is left
 ##    services-boot         start every service switched on (sprite-services.service, at boot)
 ##    smbios                what OpenBeak's firmware notes in its SMBIOS OEM strings (type 11), which only root can read, as key=value lines, then "ok": boots (how many times the OpenFrame has started, BootCount), panel (the screen's maker, Panel) and touch (the touch panel, Touch), each only if the firmware has it
@@ -58,7 +60,7 @@
 ##
 ##  Apps: each runs as a transient systemd unit, sprite-app-<id>.service, under a user of its own (DynamicUser), in the sprite-apps group, which can reach sprite's display sockets and nothing else of sprite's. What it runs comes only from its manifest (in one of sprite's app directories, all root's), never from the request. It has no sudo, no capabilities, a read-only system, no /home or /boot (where wifi.txt is), its own /tmp, no other processes to see, and one directory of its own to keep things in (/var/lib/sprite-apps/<id>, kept between runs). The manifest's allow= line names what more it may have: network (otherwise it has none), sound (/dev/snd to play: the capture devices there as it starts are hidden) and microphone (those too). media is the owner's own files, /media/internal, to read and write, as the group media (whose files they are), with the USB drives and network shares under /media/music to read, and a USB drive to write for a moment, as openframe-scripts' usb-write hands one to the group: a Photos app's, to import and export. An app started as the screensaver gets its manifest's screensaver.args= after its exec= (and its options' arguments). Its manifest may give it switches of its own, which Sprite shows in its tile's sheet (option.<name>=<label>, up to two, or three in a service's settings): each adds the arguments of its option.<name>.on= or .off= to exec=, as it's set in settings/interface.txt (app.<id>.<name>=on|off) or by its option.<name>.default=, off if it hasn't one. An option with option.<name>.type=text is typed instead (and type=name is a name, which empty means the OpenFrame's own): what's set reaches the app as the environment variable SPRITE_OPTION_<NAME> (its name in capitals), and not at all while it's empty. It has less of the CPU than sprite, and is held to 192 MB of memory, 64 MB of swap and 64 processes (with MEMCG and CGROUP_PIDS in the kernel), past which the kernel ends it, not something else. It stops when sprite.service does, and isn't started again with it.
 ##
-##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off, and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else that hasn't allow=media (below) can't see /media at all. Its options (as an app's, above, but up to three) are set in Settings, Services, from the cog beside its switch, and it's started again with each change while it runs. Whether each is on, and its options, are kept in settings/services.txt on OF-BOOT (<id>=on|off, <id>.<name>=), to be edited from a PC too: each service installed gets its lines there, and loses them as it's removed. (Before, a service switched off was a file in /var/lib/sprite-services/off, and its options were app.<id>.<name>= lines in interface.txt: both are moved into services.txt the first time it's needed.) An option the service keeps itself, as the manifest says with option.<name>.live=<file> (Squeezelite's name, which Lyrion can change), is that file in its own folder, not in services.txt: Settings shows what's in it now, and setting it writes it there. A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
+##  Services: an app whose manifest says kind=service runs in the background whatever's on the screen, in the same sandbox as an app, as sprite-service-<id>.service, which isn't bound to sprite (it carries on while sprite restarts) and has no display (nor the sprite-apps group, so it can't reach sprite's sockets). Each is started at boot unless it's been switched off, and again 10 s after it fails, up to five times in ten minutes, after which it's left failed. openframe-scripts' of-update starts one again after an update changes its package. Its manifest may ask for more memory (memory=<MB>, 64 to 320; swap is 64 MB more), and allow=music lets it read /media, where openframe-scripts mounts USB drives and network shares, read-only; anything else that hasn't allow=media (below) can't see /media at all. Its options (as an app's, above, but up to three) are set in Settings, Services, from the cog beside its switch, and it's started again with each change while it runs. Whether each is on, and its options, are kept in settings/services.txt on OF-BOOT (<id>=on|off, <id>.<name>=), to be edited from a PC too: each service installed gets its lines there, and loses them as it's removed. (Before, a service switched off was a file in /var/lib/sprite-services/off, and its options were app.<id>.<name>= lines in interface.txt: both are moved into services.txt the first time it's needed.) An option the service keeps itself, as the manifest says with option.<name>.live=<file> (Squeezelite's name, which Lyrion can change), is that file in its own folder, not in services.txt: Settings shows what's in it now, and setting it writes it there. A service alone may ask for allow=name, to set the OpenFrame's name for music when it's renamed elsewhere (Squeezelite, in Lyrion: everything that plays music goes by that one name), by putting the name in a file named rename in its own folder (service-name, above). A service alone may ask for allow=lowports, the one capability of opening network ports below 1024 (AirPlay 2's clock, nqptp, listens on 319 and 320), as an ambient capability its programs pass on unless they drop it; nothing else of root's comes with it.
 
 SETTINGS="/boot/settings/interface.txt"
 OLDSETTINGS="/boot/settings/sprite.txt"   # its name until 26.11.122 (the postinst moves it)
@@ -434,11 +436,11 @@ svc_txt_edit() {
 	return $OK
 }
 
-# services.txt made, and kept up with the services installed, under the settings lock. The first time, it's made from the template with what was kept elsewhere before openframe-sprite 26.12.86: each service switched off (a file in /var/lib/sprite-services/off, then gone) and each service's settings (app.<id>.<name>= lines in interface.txt, then taken out there; one the service keeps itself now goes into its file, if it hasn't one). A service installed that hasn't a line gets one, on (or off, as it was before), with a line for each of its settings, as it had them or empty, so the file shows what can be set. An option the service keeps itself, written there by hand, is set in its file and the line taken out. Quick when there's nothing to do, as the Services tab asks every 3 s.
+# services.txt made, and kept up with the services installed, under the settings lock. The first time, it's made from the template with what was kept elsewhere before openframe-sprite 26.12.86: each service switched off (a file in /var/lib/sprite-services/off, then gone) and each service's settings (app.<id>.<name>= lines in interface.txt, then taken out there; one the service keeps itself now goes into its file, if it hasn't one). A service installed that hasn't a line gets one, on (or off, as it was before), with a line for each of its settings, as it had them or empty, so the file shows what can be set. An option the service keeps itself, written there by hand, is set in its file and the line taken out, and a line for a setting the service no longer has is taken out too. Quick when there's nothing to do, as the Services tab asks every 3 s.
 svc_txt_init() {
-	local ID M N V LINE K FIRST="" WROTE=1 SVC_SOFT=1
+	local ID M N V LINE K O J FIRST="" WROTE=1 SVC_SOFT=1 LIST
 	local -a EDITS=() GONE=() RENEW=()
-	local -A OLD=()
+	local -A OLD=() IDS=()
 	exec 7>/run/sprite-helper-settings.lock
 	flock 7
 	svc_txt_read
@@ -454,6 +456,8 @@ svc_txt_init() {
 			OLD[$K]=$V
 		done < "$SETTINGS"
 	fi
+	LIST=$(services_list)
+	while read -r ID; do [ -n "$ID" ] && IDS[${ID,,}]=1; done <<< "$LIST"
 	while read -r ID; do
 		[ -n "$ID" ] || continue
 		M=$(app_manifest "$ID") && app_read "$M" || continue
@@ -470,6 +474,15 @@ svc_txt_init() {
 				fi
 			fi
 		done
+		# a setting it no longer has (an update took it away, as Shairport Sync's own name went): its line taken out
+		for K in "${!SVC[@]}"; do
+			[[ "$K" == "${ID,,}".* ]] || continue
+			# (only what could be one of its settings: a.b's lines aren't a's, with services a and a.b)
+			O="${K#"${ID,,}".}"
+			[[ "$O" =~ ^[a-z0-9_]{1,23}$ ]] || continue
+			for J in "${!IDS[@]}"; do [[ "$J" != "${ID,,}" && ( "$K" == "$J" || "$K" == "$J".* ) ]] && continue 2; done
+			[[ " $M_OPTS " == *" $O "* ]] || EDITS+=("-$ID.$O")
+		done
 		[ -n "${SVC[${ID,,}]+set}" ] && continue
 		if [ -e "$SVCOFF/$ID" ]; then EDITS+=("$ID=off"); else EDITS+=("$ID=on"); fi
 		for N in $M_OPTS; do
@@ -481,7 +494,7 @@ svc_txt_init() {
 			fi
 			EDITS+=("$ID.$N=${OLD[${ID,,}.$N]:-}")
 		done
-	done < <(services_list)
+	done <<< "$LIST"
 	if [ ${#EDITS[@]} -gt 0 ] || [ -n "$FIRST" ]; then
 		svc_txt_edit "${EDITS[@]}" || WROTE=""
 		svc_txt_read
@@ -541,6 +554,8 @@ service_start() {
 	M=$(app_manifest "$ID") || return 1
 	app_read "$M"
 	[ "$M_KIND" = service ] && [ -n "$M_EXEC" ] || return 1
+	# one that may rename the OpenFrame (allow=name): watched for its request (service-name), running already or not
+	if [[ " $M_ALLOW " == *" name "* ]]; then systemctl start "sprite-service-name@$ID.path" 2>/dev/null; fi
 	[ "$(systemctl show -P ActiveState "$UNIT" 2>/dev/null)" = active ] && return 0
 	systemctl reset-failed "$UNIT" 2>/dev/null
 	app_option_args "$ID"
@@ -725,7 +740,7 @@ shop_job() {
 				[ -n "${SVC[${SHOP_ID,,}]+set}" ] && svc_txt_edit "-$SHOP_ID"
 				exec 7>&-
 			fi
-			systemctl stop "sprite-app-$SHOP_ID.service" "sprite-service-$SHOP_ID.service" 2>/dev/null
+			systemctl stop "sprite-app-$SHOP_ID.service" "sprite-service-$SHOP_ID.service" "sprite-service-name@$SHOP_ID.path" 2>/dev/null
 			# Those still unneeded now, and only if removing them takes nothing else. (Left installed if not, or if this fails: they do no harm.)
 			AFTER=$(apt-get -s -q autoremove 2>/dev/null | awk '/^(Remv|Purg) / { print $2 }' | sort)
 			LEFT=$(comm -12 <(echo "$ONLY") <(echo "$AFTER") | grep -v '^$')
@@ -807,6 +822,38 @@ if [ "${1:-}" = --shop-job ]; then
 	shop_job "${2:-}" "${3:-}"
 	exit 0
 fi
+
+# $1 (name, the OpenFrame's, or player, its name for music) set to $NAME: into settings/name.txt, then applied by openframe-scripts' name-settings (name-set, player-set, service-name). Answers (and ends) if it can't be.
+name_apply() {
+	local KEY="$1"
+	[ "$KEY" = name ] || grep -q 'player=' /usr/lib/openframe/name-settings 2>/dev/null || answer "error: helper.name_needs_update"
+	[ -x /usr/lib/openframe/name-settings ] || answer "error: helper.name_needs_update"
+	export LC_ALL=C.UTF-8
+	(( ${#NAME} <= 64 )) || answer "error: helper.name_length"
+	[[ "$NAME" =~ [[:cntrl:]] ]] && answer "error: helper.control_chars"
+	# (bytes that aren't UTF-8 at all, from a service, say, are taken as unprintable)
+	printf '%s' "$NAME" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || answer "error: helper.control_chars"
+	# One change of a name at a time (the settings lock): Settings and a service (service-name) may ask at once, and each copies name.txt, changes it and puts it back, so one would be lost
+	exec 7>/run/sprite-helper-settings.lock
+	flock 7
+	NEW=$(mktemp) || answer "error: no temporary file"
+	trap 'rm -f "$NEW" "$NEW.2"' EXIT
+	if [ -f "$NAMETXT" ]; then cp "$NAMETXT" "$NEW"
+	elif [ -f /usr/lib/openframe/settings/name.txt ]; then cp /usr/lib/openframe/settings/name.txt "$NEW"
+	fi
+	# name= (or player=) in double quotes (name-settings takes one pair off), in place of the first, the rest of them gone; the value reaches awk through the environment, backslashes intact
+	N="$NAME" K="$KEY" awk '
+		function line(v) { return v == "" ? ENVIRON["K"] "=" : ENVIRON["K"] "=\"" v "\"" }
+		index($0, "=") && $0 !~ /^[[:space:]]*#/ {
+			k = substr($0, 1, index($0, "=") - 1); gsub(/[[:space:]]/, "", k)
+			if (tolower(k) == ENVIRON["K"]) { if (!done) print line(ENVIRON["N"]); done = 1; next }
+		}
+		{ print }
+		END { if (!done) print line(ENVIRON["N"]) }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW" || answer "error: helper.preparing_name"
+	# (written only if it's changed: /boot is FAT, with no journal, and the flash wears)
+	cmp -s "$NEW" "$NAMETXT" || boot_write "$NEW" "$NAMETXT"
+	/usr/lib/openframe/name-settings >/dev/null 2>&1 || answer "error: helper.name_not_applied"
+}
 
 read -r -t 5 CMD ARG || [ -n "$CMD" ] || answer "error: no request"
 
@@ -1120,28 +1167,43 @@ case "$CMD" in
 		systemctl --no-block start ssh.service 2>/dev/null
 		answer ok
 		;;
-	name-set)
+	name-set|player-set)
 		IFS= read -r -t 5 NAME || answer "error: helper.no_name"
-		[ -x /usr/lib/openframe/name-settings ] || answer "error: helper.name_needs_update"
-		export LC_ALL=C.UTF-8
-		(( ${#NAME} <= 64 )) || answer "error: helper.name_length"
-		[[ "$NAME" =~ [[:cntrl:]] ]] && answer "error: helper.control_chars"
-		NEW=$(mktemp) || answer "error: no temporary file"
-		trap 'rm -f "$NEW"' EXIT
-		if [ -f "$NAMETXT" ]; then cp "$NAMETXT" "$NEW"
-		elif [ -f /usr/lib/openframe/settings/name.txt ]; then cp /usr/lib/openframe/settings/name.txt "$NEW"
+		if [ "$CMD" = name-set ]; then name_apply name; else name_apply player; fi
+		answer ok
+		;;
+	service-name)
+		[[ "$ARG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: service-name <id>"
+		F="/var/lib/private/sprite-apps/$ARG/rename"
+		[ -e "$F" ] || [ -L "$F" ] || answer ok
+		# first line, printable only; never through a link (the service could put one there to have root read something else for it); then gone, whatever it was (a folder too, which would otherwise be there for ever, and its watch given up)
+		NAME=""
+		[ -f "$F" ] && [ ! -L "$F" ] && NAME=$(dd if="$F" iflag=nofollow,nonblock bs=512 count=1 2>/dev/null | head -n 1 | tr -d '[:cntrl:]')
+		rm -rf --one-file-system -- "$F"
+		M=$(app_manifest "$ARG") || answer "error: no app $ARG"
+		app_read "$M"
+		[ "$M_KIND" = service ] && [[ " $M_ALLOW " == *" name "* ]] || answer "error: $ARG may not rename the OpenFrame's music"
+		NAME="${NAME#"${NAME%%[![:space:]]*}"}"; NAME="${NAME%"${NAME##*[![:space:]]}"}"
+		[ -n "$NAME" ] || answer "error: no name from $ARG"
+		[ "$NAME" = "$(head -n 1 /etc/openframe/player-name 2>/dev/null)" ] && answer ok
+		# One name from a service every 30 s at most, the last asked for: a service asking again and again would otherwise have /boot written for ever (the watch gives up only on five in ten seconds). It waits here, and the watch with it.
+		STAMP="/run/sprite-helper-rename.$ARG"
+		if [ -e "$STAMP" ]; then
+			WAIT=$(( $(stat -c %Y "$STAMP") + 30 - $(date +%s) ))
+			if (( WAIT > 0 && WAIT <= 30 )); then
+				sleep "$WAIT"
+				# (asked again meanwhile: that name instead, its file gone too)
+				if [ -f "$F" ] && [ ! -L "$F" ]; then
+					NAME=$(dd if="$F" iflag=nofollow,nonblock bs=512 count=1 2>/dev/null | head -n 1 | tr -d '[:cntrl:]')
+					NAME="${NAME#"${NAME%%[![:space:]]*}"}"; NAME="${NAME%"${NAME##*[![:space:]]}"}"
+				fi
+				rm -rf --one-file-system -- "$F"
+				[ -n "$NAME" ] || answer "error: no name from $ARG"
+			fi
 		fi
-		# name= in double quotes (name-settings takes one pair off), in place of the first, the rest of them gone; the value reaches awk through the environment, backslashes intact
-		N="$NAME" awk '
-			function line(v) { return v == "" ? "name=" : "name=\"" v "\"" }
-			index($0, "=") && $0 !~ /^[[:space:]]*#/ {
-				k = substr($0, 1, index($0, "=") - 1); gsub(/[[:space:]]/, "", k)
-				if (tolower(k) == "name") { if (!done) print line(ENVIRON["N"]); done = 1; next }
-			}
-			{ print }
-			END { if (!done) print line(ENVIRON["N"]) }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW" || answer "error: helper.preparing_name"
-		boot_write "$NEW" "$NAMETXT"
-		/usr/lib/openframe/name-settings >/dev/null 2>&1 || answer "error: helper.name_not_applied"
+		touch "$STAMP"
+		echo "$ARG renames the OpenFrame's music: $NAME" >&2
+		name_apply player
 		answer ok
 		;;
 	test-set)

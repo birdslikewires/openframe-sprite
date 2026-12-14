@@ -414,7 +414,7 @@ void sysinfo_name(char *name, size_t n, char *host, size_t hn) {
 	snprintf(name, n, "%s", host);
 	FILE *f = fopen("/etc/machine-info", "r");
 	if (!f) return;
-	char line[256];
+	char line[320];
 	while (fgets(line, sizeof line, f)) {
 		if (strncmp(line, "PRETTY_HOSTNAME=", 16)) continue;
 		// "..." with \ escapes (as name-settings writes it), or bare
@@ -428,6 +428,21 @@ void sysinfo_name(char *name, size_t n, char *host, size_t hn) {
 			name[o++] = *v;
 		}
 		if (o) name[o] = 0;
+	}
+	fclose(f);
+}
+
+// The OpenFrame's name for music, which AirPlay, Lyrion and the rest go by: the first line of
+// /etc/openframe/player-name (openframe-scripts' name-settings writes it from name.txt's player=),
+// or OpenFrame without one.
+void sysinfo_player(char *name, size_t n) {
+	snprintf(name, n, "OpenFrame");
+	FILE *f = fopen("/etc/openframe/player-name", "r");
+	if (!f) return;
+	char line[320];
+	if (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (line[0]) snprintf(name, n, "%s", line);
 	}
 	fclose(f);
 }

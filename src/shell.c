@@ -3640,7 +3640,7 @@ static lv_obj_t *list_page(lv_obj_t *scr) {
 #define WIFI_TROUBLE_AFTER_MS 6000 // ignore "trouble" this soon: it may be the old network's
 #define WIFI_RESCAN_MS 30000       // a list older than this is looked for again on opening
 
-enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD, ENTRY_OPTION };
+enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_PLAYER, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD, ENTRY_OPTION };
 static void open_entry(enum entry_mode mode, const char *ssid);
 
 static lv_obj_t *wifi_detail_label, *wifi_forget_btn;     // in Settings (and wifi_status_label)
@@ -4063,7 +4063,7 @@ static void entry_validate(void) {
 	bool ok = entry_mode == ENTRY_NAME ? n >= 1 && n <= WIFI_SSID_MAX
 					  : (n >= 8 && n <= 64) || (entry_mode == ENTRY_OPEN_PASSWORD && n == 0);
 	if (entry_mode == ENTRY_SSH) ok = n >= 8 && n <= 64;
-	if (entry_mode == ENTRY_DEVNAME) ok = n <= 64; // none: openframe
+	if (entry_mode == ENTRY_DEVNAME || entry_mode == ENTRY_PLAYER) ok = n <= 64; // none: the default, OpenFrame-C3F3
 	if (entry_mode == ENTRY_SHARE) { // //server/folder, or \\server\folder
 		const char *a = lv_textarea_get_text(entry_ta);
 		bool lead = (a[0] == '/' && a[1] == '/') || (a[0] == '\\' && a[1] == '\\');
@@ -4118,6 +4118,7 @@ static bool entry_from_settings(void) { return entry_mode != ENTRY_PASSWORD && e
 static void entry_back(lv_event_t *e) { show_page(entry_from_settings() ? page_settings : page_wifi); }
 static void ssh_set_now(const char *password);
 static void name_set_now(const char *name);
+static void player_set_now(const char *name);
 static char share_addr[208], share_user[136];
 static void share_add_now(const char *password);
 static void svc_opt_save(const char *text);
@@ -4147,6 +4148,7 @@ static void entry_go_clicked(lv_event_t *e) {
 	if (entry_mode == ENTRY_SHARE_PASSWORD) { share_add_now(lv_textarea_get_text(entry_ta)); return; }
 	if (entry_mode == ENTRY_SSH) ssh_set_now(lv_textarea_get_text(entry_ta));
 	else if (entry_mode == ENTRY_DEVNAME) name_set_now(lv_textarea_get_text(entry_ta));
+	else if (entry_mode == ENTRY_PLAYER) player_set_now(lv_textarea_get_text(entry_ta));
 	else if (entry_mode == ENTRY_OPTION) svc_opt_save(lv_textarea_get_text(entry_ta));
 	else wifi_join_now(entry_ssid, lv_textarea_get_text(entry_ta)); // leaving the screen clears it
 }
@@ -4164,6 +4166,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	if (mode == ENTRY_NAME) snprintf(t, sizeof t, STR_ENTRY_NETWORK_NAME);
 	else if (mode == ENTRY_SSH) snprintf(t, sizeof t, STR_ENTRY_SSH_PASSWORD);
 	else if (mode == ENTRY_DEVNAME) snprintf(t, sizeof t, STR_ENTRY_DEVICE_NAME);
+	else if (mode == ENTRY_PLAYER) snprintf(t, sizeof t, STR_ENTRY_PLAYER_NAME);
 	else if (mode == ENTRY_SHARE) snprintf(t, sizeof t, STR_ENTRY_SHARE);
 	else if (mode == ENTRY_SHARE_USER) snprintf(t, sizeof t, STR_ENTRY_SHARE_USER);
 	else if (mode == ENTRY_OPTION) snprintf(t, sizeof t, "%s", entry_opt_label);
@@ -4173,15 +4176,16 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 				      : mode == ENTRY_OPEN_PASSWORD ? STR_ENTRY_WIFI_PASSWORD_HINT
 				      : mode == ENTRY_SSH ? STR_ENTRY_SSH_PASSWORD_HINT
 				      : mode == ENTRY_DEVNAME ? STR_ENTRY_DEVICE_NAME_HINT
+				      : mode == ENTRY_PLAYER ? STR_ENTRY_PLAYER_NAME_HINT
 				      : mode == ENTRY_SHARE ? STR_ENTRY_SHARE_HINT
 				      : mode == ENTRY_SHARE_USER ? STR_ENTRY_SHARE_USER_HINT
 				      : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_SHARE_PASSWORD_HINT
 				      : mode == ENTRY_OPTION ? entry_opt_hint
 								    : STR_ENTRY_PASSWORD_HINT);
-	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_OPTION; // what's typed is shown
+	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_OPTION; // what's typed is shown
 	lv_label_set_text(lv_obj_get_child(entry_go, 0), mode == ENTRY_NAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER ? STR_ENTRY_NEXT
 							 : mode == ENTRY_SSH ? STR_ENTRY_SET
-							 : mode == ENTRY_DEVNAME || mode == ENTRY_OPTION ? STR_COMMON_SAVE
+							 : mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_OPTION ? STR_COMMON_SAVE
 							 : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_ADD : STR_WIFI_CONNECT);
 	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? (entry_opt_name ? 40 : 120) : mode >= ENTRY_SHARE_USER ? 128 : 64);
 	lv_textarea_set_password_mode(entry_ta, !plain);
@@ -4202,7 +4206,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	show_page(page_entry);
 	if (from_settings) lv_label_set_text(bar_title, STR_TITLE_SETTINGS);
 	entry_clear();
-	if (mode == ENTRY_DEVNAME || mode == ENTRY_OPTION) lv_textarea_set_text(entry_ta, ssid); // what it is now, to change
+	if (mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_OPTION) lv_textarea_set_text(entry_ta, ssid); // what it is now, to change
 	entry_validate();
 }
 
@@ -5117,7 +5121,7 @@ static lv_obj_t *name_label, *name_host_label;
 
 static void name_refresh(void) {
 	if (!name_label) return;
-	char name[96], host[72];
+	char name[260], host[72];
 	sysinfo_name(name, sizeof name, host, sizeof host);
 	set_text(name_label, name);
 	// its name on the network (what the router lists), when that isn't just the name
@@ -5134,7 +5138,7 @@ static void name_set_done(char *reply, void *data) {
 }
 
 static void name_set_now(const char *name) {
-	char req[96 + 16], n[72];
+	char req[260 + 16], n[260]; // (a name of 64 characters may be 256 bytes)
 	// spaces at either end are no part of a name
 	while (*name == ' ') name++;
 	snprintf(n, sizeof n, "%s", name);
@@ -5145,7 +5149,7 @@ static void name_set_now(const char *name) {
 }
 
 static void name_clicked(lv_event_t *e) {
-	char name[96], host[72];
+	char name[260], host[72];
 	sysinfo_name(name, sizeof name, host, sizeof host);
 	open_entry(ENTRY_DEVNAME, name);
 }
@@ -7563,6 +7567,7 @@ static void shop_page_build(void) {
 	if (music) shop_bullet(shop_app_body, STR_SHOP_USES_MUSIC);
 	if (media) shop_bullet(shop_app_body, STR_SHOP_USES_MEDIA);
 	if (a->service && strstr(a->allow, "lowports")) shop_bullet(shop_app_body, STR_SHOP_USES_LOWPORTS);
+	if (a->service && strstr(a->allow, "name")) shop_bullet(shop_app_body, STR_SHOP_USES_NAME);
 	if (a->service) shop_bullet(shop_app_body, STR_SHOP_USES_BACKGROUND);
 	if (!net && !snd && !music && !media) shop_text(shop_app_body, STR_SHOP_USES_NOTHING, &pkg_font_20, C_TEXT);
 
@@ -9170,7 +9175,7 @@ static struct sprite_app *svc_app(const char *id) {
 
 // The OpenFrame's name, as a service would use it for a name left empty: OpenFrame for one never named
 static void svc_own_name(char *o, size_t n) {
-	char name[96], host[72];
+	char name[260], host[72];
 	sysinfo_name(name, sizeof name, host, sizeof host);
 	snprintf(o, n, "%s", strcmp(name, "openframe") ? name : "OpenFrame");
 }
@@ -9194,7 +9199,7 @@ static bool svc_opt_on(const struct sprite_app *a, int i) {
 
 // A name that's the OpenFrame's own, or empty (which means it): either way the OpenFrame's
 static bool svc_is_own_name(const char *v) {
-	char own[96];
+	char own[260];
 	if (!v[0]) return true;
 	svc_own_name(own, sizeof own);
 	return !strcmp(v, own);
@@ -9231,14 +9236,14 @@ static void svc_opt_type(lv_event_t *e) {
 	snprintf(entry_opt_label, sizeof entry_opt_label, "%s", o->label);
 	entry_opt_name = o->own_name;
 	snprintf(entry_opt_hint, sizeof entry_opt_hint, "%s", o->note[0] ? o->note : o->own_name ? STR_SERVICES_OWN_NAME_HINT : "");
-	char v[128];
+	char v[260];
 	snprintf(v, sizeof v, "%s", svc_opt_value(a, i));
 	if (!v[0] && o->own_name) svc_own_name(v, sizeof v); // the name it has, to change
 	open_entry(ENTRY_OPTION, v);
 }
 
 static void svc_opt_save(const char *text) {
-	char v[128], own[96];
+	char v[260], own[260];
 	while (*text == ' ') text++; // spaces at either end are no part of it
 	snprintf(v, sizeof v, "%s", text);
 	for (size_t l = strlen(v); l && v[l - 1] == ' '; l--) v[l - 1] = 0;
@@ -9258,12 +9263,12 @@ static void svc_opt_save(const char *text) {
 // What a typed option's row says it is now: as it's set, or what empty means. Something typed that isn't a name (a line of a program's own options, say) on one line, ending in ... if it's longer: wrapped, it broke after a hyphen, splitting -o from its o. It's there in full to change, a tap away.
 static void svc_opt_value_label(lv_obj_t *l2, const struct sprite_app *a, int i) {
 	const struct sprite_app_option *o = &a->options[i];
-	char v[192];
+	char v[300];
 	const char *set = svc_opt_value(a, i);
 	if (o->own_name && svc_is_own_name(set)) set = ""; // (as it is now, the OpenFrame's: said so)
 	if (set[0]) snprintf(v, sizeof v, "%s", set);
 	else if (o->own_name) {
-		char own[96];
+		char own[260];
 		svc_own_name(own, sizeof own);
 		snprintf(v, sizeof v, STR_SERVICES_OWN_NAME, own);
 	} else snprintf(v, sizeof v, "%s", o->empty[0] ? o->empty : STR_COMMON_NONE);
@@ -9458,10 +9463,39 @@ static uint32_t svc_hash(uint32_t h, const char *fmt, ...) {
 	return (h ^ '|') * 16777619u;
 }
 
+// The OpenFrame's name for music (player-set, name.txt's player=), as the Services tab shows it
+static char svc_player[260];
+
+static void player_set_done(char *reply, void *data) {
+	const char *st = helper_reply_status(reply);
+	if (strcmp(st, "ok")) {
+		lv_obj_t *card = dialog_open(NULL, STR_NAME_NOT_CHANGED, reason_text(st), true);
+		dialog_button(card, STR_COMMON_OK, BUTTON_MAIN, dialog_cancel, NULL);
+	} else show_toast(STR_NAME_RENAMED, 2500);
+	services_render();
+}
+
+static void player_set_now(const char *name) {
+	char req[260 + 16], n[260]; // (a name of 64 characters may be 256 bytes)
+	while (*name == ' ') name++; // spaces at either end are no part of a name
+	snprintf(n, sizeof n, "%s", name);
+	for (size_t l = strlen(n); l && n[l - 1] == ' '; l--) n[l - 1] = 0;
+	snprintf(req, sizeof req, "player-set\n%s\n", n);
+	helper_request(req, player_set_done, NULL);
+	show_page(page_settings);
+}
+
+static void player_clicked(lv_event_t *e) {
+	char name[260];
+	sysinfo_player(name, sizeof name);
+	open_entry(ENTRY_PLAYER, name);
+}
+
 static void services_render(void) {
 	if (!svc_panel) return;
 	const char *ip = svc_ip;
-	uint32_t sig = svc_hash(2166136261u, "%d %s %s", svc_known, ip, svc_pending);
+	sysinfo_player(svc_player, sizeof svc_player);
+	uint32_t sig = svc_hash(2166136261u, "%d %s %s %s", svc_known, ip, svc_pending, svc_player);
 	int n = 0;
 	for (int i = 0; i < apps_count(); i++) {
 		struct sprite_app *a = apps_get(i);
@@ -9487,6 +9521,23 @@ static void services_render(void) {
 	int32_t scrolled = lv_obj_get_scroll_y(svc_panel); // built again where it was scrolled to, not at the top
 	lv_obj_clean(svc_panel);
 	n_svc_lines = 0;
+	// with services: first, the name they go by (name.txt's player=), under a heading of its own, in a row tapped to change it, as About's name, with a note under it
+	if (n) {
+		section(svc_panel, STR_SERVICES_PLAYER_HEAD);
+		lv_obj_t *nr = lv_obj_create(svc_panel);
+		lv_obj_remove_style_all(nr);
+		lv_obj_set_flex_flow(nr, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(nr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_remove_flag(nr, LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_t *l = lv_label_create(nr);
+		lv_label_set_text(l, svc_player);
+		lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+		lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+		lv_obj_set_flex_grow(l, 1);
+		lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, 0)));
+		row_pressable(nr, player_clicked, NULL);
+		shop_text(svc_panel, STR_SERVICES_PLAYER_NOTE, &lv_font_montserrat_16, C_DIM);
+	}
 	section(svc_panel, STR_SERVICES_HEAD);
 	lv_obj_set_style_margin_top(lv_obj_get_child(svc_panel, 0), 0, 0); // at the panel's top, as every first heading
 	if (!n) {

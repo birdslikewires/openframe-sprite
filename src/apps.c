@@ -17,7 +17,7 @@
 //   screensaver.args=--slideshow  (and what it's given to start as the screensaver, which the helper adds; running already, it's told instead, SIGUSR1 as it becomes the screensaver and SIGUSR2 as it stops, and goes back to what it was showing)
 //   kind=service         (a service: no tile; it runs in the background, started by the helper at boot, and is switched on and off in Settings, Services)
 //   web=9000             (a service's own web page, on this port: Services shows its address, and a QR code to it)
-//   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, media (the owner's files, to read and write), and lowports for a service; read by the helper)
+//   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, media (the owner's files, to read and write), and lowports and name, to rename the OpenFrame, for a service; read by the helper)
 //   option.remote=Allow remote control   (a switch of the app's own in its tile's sheet, up to two (a service's settings take three), in the order they come, with:
 //   option.remote.note=Anyone on your network can control it.   (a line or two under it)
 //   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)

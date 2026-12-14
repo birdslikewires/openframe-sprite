@@ -32,6 +32,7 @@ install -m 644 settings/services.txt "$pkg$P/share/sprite/services.txt"
 install -m 644 apps/settings.app apps/shop.app apps/alarms.app "$pkg$P/share/sprite/apps/"
 install -m 644 system/sprite.service system/sprite-helper.socket system/sprite-helper@.service \
   system/sprite-ping.service system/sprite-ping.timer system/sprite-ping-stop.service system/sprite-services.service \
+  system/sprite-service-name@.path system/sprite-service-name@.service \
   "$pkg/usr/lib/systemd/system/"
 install -D -m 644 system/sprite.sysusers "$pkg/usr/lib/sysusers.d/openframe-sprite.conf"
 install -D -m 644 system/sprite.tmpfiles "$pkg/usr/lib/tmpfiles.d/openframe-sprite.conf"
@@ -72,7 +73,7 @@ deps=$(cd "$work/deb" && dpkg-shlibdeps -O --ignore-missing-info -l"$pkg$P/lib/$
 # promoted in. Raise it when Sprite starts to need something newer from it.
 # openframe-sprite-support: the scripts only Sprite uses (of-update, the media and music
 # folders, of-reset, the boot splash, the apps repository), built from openframe-linux.
-deps="$deps, x11-xkb-utils, xkb-data, libx11-6, libxext6, libxcursor1, libxfixes3, libxi6, libxrandr2, libxss1, libasound2t64, openframe-scripts (>= 26.12.60), openframe-sprite-support, curl, iproute2"
+deps="$deps, x11-xkb-utils, xkb-data, libx11-6, libxext6, libxcursor1, libxfixes3, libxi6, libxrandr2, libxss1, libasound2t64, openframe-scripts (>= 26.12.63), openframe-sprite-support, curl, iproute2"
 
 size=$(du -sk "$pkg/opt" "$pkg/usr" | awk '{ s += $1 } END { print s }')
 cat > "$pkg/DEBIAN/control" <<CONTROL
