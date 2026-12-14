@@ -78,14 +78,17 @@ APPDIRS="/opt/sprite/share/sprite/apps /usr/share/sprite/apps /usr/local/share/s
 APPSOCKET="/run/sprite-apps/wayland-0" # sprite's Wayland socket for apps (group sprite-apps)
 
 answer() { echo "$*"; exit 0; }
+# A failed write: the request's answer, or, while services.txt is kept up (svc_txt_init sets SVC_SOFT, so a status, a boot's start or an install carries on with what it read), a line in the log and a return of 1
+SVC_SOFT=""
+svc_fail() { [ -n "$SVC_SOFT" ] || answer "$*"; echo "sprite-helper: $*" >&2; return 1; }
 
 # Replace $2 on the boot volume with the file $1. /boot is read-only (FAT, no journal): open it with bootrw, and replace the file with a synced copy, so a power cut leaves the old file or the new one.
 boot_write() {
-	/usr/lib/openframe/bootrw open || answer "error: helper.boot_readonly"
+	/usr/lib/openframe/bootrw open || { svc_fail "error: helper.boot_readonly"; return 1; }
 	mkdir -p "${2%/*}" && sync && cp "$1" "$2.new" && sync && mv -f "$2.new" "$2" && sync
 	local OK=$?
 	/usr/lib/openframe/bootrw close
-	[ $OK -eq 0 ] || answer "error: writing $2 failed"
+	[ $OK -eq 0 ] || { svc_fail "error: writing $2 failed"; return 1; }
 }
 
 # The Wi-Fi interface (the first, as of-netplan uses wlan0), or nothing
@@ -227,7 +230,7 @@ app_option_args() {
 				continue ;;
 		esac
 		V="${SET[$N]:-${M_OPT_DEFAULT[$N]:-off}}"
-		if [ "$V" = on ]; then V="${M_OPT_ON[$N]:-}"; else V="${M_OPT_OFF[$N]:-}"; fi
+		if [ "${V,,}" = on ]; then V="${M_OPT_ON[$N]:-}"; else V="${M_OPT_OFF[$N]:-}"; fi # (On, as it might be typed by hand: as the cog shows it)
 		[ -z "$V" ] || M_ARGS+=" $V"
 	done
 }
@@ -369,7 +372,7 @@ services_list() {
 # settings/services.txt (see Services above), read as sprite reads interface.txt (key=value lines, the key in any case, spaces and quotes round the value taken off, the last line for a key counting): into SVC, by its key in lower case
 declare -A SVC=()
 svc_txt_read() {
-	local LINE K V
+	local LINE K V LN=0
 	SVC=()
 	[ -r "$SVCTXT" ] || return 0
 	while IFS= read -r LINE || [ -n "$LINE" ]; do
@@ -377,8 +380,12 @@ svc_txt_read() {
 		[[ "$LINE" =~ ^[[:space:]]*([^#=[:space:]][^=]*)=(.*)$ ]] || continue
 		K="${BASH_REMATCH[1]}" V="${BASH_REMATCH[2]}"
 		K="${K%"${K##*[![:space:]]}"}"
-		while [[ "$V" == [[:space:]\"]* ]]; do V="${V:1}"; done
-		while [[ "$V" == *[[:space:]\"] ]]; do V="${V%?}"; done
+		[ $LN -eq 0 ] && K="${K#$'\xef\xbb\xbf'}" # (a byte-order mark, as some editors begin a file with)
+		LN=$((LN + 1))
+		# spaces round it, and one pair of matching quotes, taken off (the helper writes values without them: one that begins or ends with a quote of its own keeps it)
+		V="${V#"${V%%[![:space:]]*}"}"
+		V="${V%"${V##*[![:space:]]}"}"
+		if [[ ${#V} -ge 2 && ( "$V" == \"*\" || "$V" == \'*\' ) ]]; then V="${V:1:${#V}-2}"; fi
 		SVC[${K,,}]=$V
 	done < "$SVCTXT"
 }
@@ -399,7 +406,7 @@ svc_txt_edit() {
 		if [[ "$A" == -* ]]; then DROP+=("${A#-}"); else SK+=("${A%%=*}"); SV+=("${A#*=}"); fi
 	done
 	if [ -f "$SVCTXT" ]; then SRC=$SVCTXT; elif [ -f "$SVCTEMPLATE" ]; then SRC=$SVCTEMPLATE; fi
-	NEW=$(mktemp) || answer "error: no temporary file"
+	NEW=$(mktemp) || { svc_fail "error: no temporary file"; return 1; }
 	while IFS= read -r LINE || [ -n "$LINE" ]; do
 		LINE="${LINE%$'\r'}"
 		if [[ "$LINE" =~ ^[[:space:]]*([^#=[:space:]][^=]*)= ]]; then
@@ -422,12 +429,14 @@ svc_txt_edit() {
 	done
 	if [ -f "$SVCTXT" ] && cmp -s "$NEW" "$SVCTXT"; then rm -f -- "${NEW:?}"; return 0; fi
 	boot_write "$NEW" "$SVCTXT"
+	local OK=$?
 	rm -f -- "${NEW:?}"
+	return $OK
 }
 
 # services.txt made, and kept up with the services installed, under the settings lock. The first time, it's made from the template with what was kept elsewhere before openframe-sprite 26.12.86: each service switched off (a file in /var/lib/sprite-services/off, then gone) and each service's settings (app.<id>.<name>= lines in interface.txt, then taken out there; one the service keeps itself now goes into its file, if it hasn't one). A service installed that hasn't a line gets one, on (or off, as it was before), with a line for each of its settings, as it had them or empty, so the file shows what can be set. An option the service keeps itself, written there by hand, is set in its file and the line taken out. Quick when there's nothing to do, as the Services tab asks every 3 s.
 svc_txt_init() {
-	local ID M N V LINE K FIRST=""
+	local ID M N V LINE K FIRST="" WROTE=1 SVC_SOFT=1
 	local -a EDITS=() GONE=() RENEW=()
 	local -A OLD=()
 	exec 7>/run/sprite-helper-settings.lock
@@ -452,9 +461,13 @@ svc_txt_init() {
 			[ -n "${OLD[${ID,,}.$N]+set}" ] && GONE+=("app.$ID.$N")
 			# one it keeps itself, written in services.txt (by hand, on a computer): set, as Settings sets it, and the line taken out
 			if [ -n "${M_OPT_LIVE[$N]:-}" ] && [ -n "${SVC[${ID,,}.$N]+set}" ]; then
+				# (one that can't be written stays there, to be tried again; one that isn't as Sprite would set it is left out)
 				V="${SVC[${ID,,}.$N]}"
-				[[ -n "$V" && "$V" =~ $OPT_TEXT_RE ]] && svc_live_write "$ID" "$N" "$V" && RENEW+=("$ID")
-				EDITS+=("-$ID.$N")
+				if [[ -n "$V" && "$V" =~ $OPT_TEXT_RE ]]; then
+					svc_live_write "$ID" "$N" "$V" && { RENEW+=("$ID"); EDITS+=("-$ID.$N"); }
+				else
+					EDITS+=("-$ID.$N")
+				fi
 			fi
 		done
 		[ -n "${SVC[${ID,,}]+set}" ] && continue
@@ -470,12 +483,12 @@ svc_txt_init() {
 		done
 	done < <(services_list)
 	if [ ${#EDITS[@]} -gt 0 ] || [ -n "$FIRST" ]; then
-		svc_txt_edit "${EDITS[@]}"
+		svc_txt_edit "${EDITS[@]}" || WROTE=""
 		svc_txt_read
 	fi
-	[ -d "$SVCOFF" ] && rm -rf -- "${SVCOFF:?}"
-	if [ ${#GONE[@]} -gt 0 ] && [ -f "$SETTINGS" ]; then
-		M=$(mktemp) || answer "error: no temporary file"
+	# (what was kept before goes only once services.txt has it: else the next time tries again)
+	[ -n "$WROTE" ] && [ -d "$SVCOFF" ] && rm -rf -- "${SVCOFF:?}"
+	if [ -n "$WROTE" ] && [ ${#GONE[@]} -gt 0 ] && [ -f "$SETTINGS" ] && M=$(mktemp); then
 		awk -v gone="$(printf '%s\n' "${GONE[@]}")" 'BEGIN { n = split(tolower(gone), g, "\n"); for (i = 1; i <= n; i++) if (g[i] != "") drop[g[i]] = 1 }
 			{ l = $0; sub(/\r$/, "", l); k = l; sub(/=.*/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", k) }
 			index(l, "=") && (tolower(k) in drop) { next } { print }' "$SETTINGS" > "$M"
@@ -509,14 +522,16 @@ svc_live_read() {
 # Sets it, as the owner typed it, for the service to take as it next starts. It's written alongside and moved over the file, so nothing the service put there is written through, and given to the folder's owner, the service's user, to change again itself. Empty takes it away, so the service goes back to its own.
 svc_live_write() {
 	local F D T
-	F=$(svc_live_path "$1" "$2") || answer "error: unknown setting"
+	F=$(svc_live_path "$1" "$2") || { svc_fail "error: unknown setting"; return 1; }
 	D="${F%/*}"
 	if [ -z "$3" ]; then rm -f -- "${F:?}"; return 0; fi
-	mkdir -p -m 0700 "$D" || answer "error: no folder for $1"
-	T=$(mktemp "$D/.sprite.XXXXXX") || answer "error: no temporary file"
-	if ! { printf '%s' "$3" > "$T" && chown --reference="$D" "$T" && chmod 600 "$T" && mv -f "$T" "$F"; }; then
+	mkdir -p -m 0700 "$D" || { svc_fail "error: no folder for $1"; return 1; }
+	# made in the folder above, which is root's alone (the service could swap a file made in its own folder for a link, and have root write, or give it, something else), then given to the folder's owner without following anything, and moved over the file (-T: a folder put there isn't written into)
+	T=$(mktemp "${D%/*}/.sprite-live.XXXXXX") || { svc_fail "error: no temporary file"; return 1; }
+	if ! { printf '%s' "$3" > "$T" && chown -h "$(stat -c %u:%g -- "$D")" "$T" && mv -fT -- "$T" "$F"; }; then
 		rm -f -- "${T:?}"
-		answer "error: writing $F failed"
+		svc_fail "error: writing $F failed"
+		return 1
 	fi
 }
 
@@ -822,6 +837,7 @@ case "$CMD" in
 				if [ "$M_KIND" = service ]; then
 					[[ "$VAL" =~ $RE ]] || answer "error: bad value for $KEY"
 					svc_txt_init
+					app_read "$M" # (svc_txt_init read every service's manifest: this one's again)
 					if [ -n "${M_OPT_LIVE[$N]:-}" ]; then
 						svc_live_write "$ID" "$N" "$VAL"
 					else
@@ -984,6 +1000,9 @@ case "$CMD" in
 		[ -e "/run/systemd/transient/sprite-service-$ID.service" ] || answer ok
 		systemctl stop "sprite-service-$ID.service" 2>/dev/null
 		services_list | grep -qFx -- "$ID" || answer "error: no service $ID"
+		# (started with its settings as they are: services.txt made first, if an update's not made it yet; and not if it's been switched off meanwhile)
+		svc_txt_init
+		svc_on "$ID" || answer ok
 		service_start "$ID" || answer "error: $ID didn't start"
 		answer ok
 		;;
