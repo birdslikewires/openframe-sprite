@@ -492,6 +492,30 @@ static bool list_add(int *list, int *n, int max, int v) {
 	return true;
 }
 
+// An altset's PCM (its bits, and rates in p) into d's, by its bit depth
+static void pcm_add(struct audio_dac *d, const struct audio_pcm *p) {
+	if (p->bits <= 0 || (!p->n_rates && !p->continuous)) return;
+	int i = 0;
+	while (i < d->n_pcm && d->pcm[i].bits < p->bits) i++;
+	if (i == d->n_pcm || d->pcm[i].bits != p->bits) {
+		if (d->n_pcm >= 8) return;
+		memmove(d->pcm + i + 1, d->pcm + i, (size_t)(d->n_pcm - i) * sizeof *d->pcm);
+		memset(d->pcm + i, 0, sizeof *d->pcm);
+		d->pcm[i].bits = p->bits;
+		d->pcm[i].lo = p->lo;
+		d->n_pcm++;
+	}
+	struct audio_pcm *g = &d->pcm[i];
+	for (int k = 0; k < p->n_rates; k++)
+		if (!list_add(g->rates, &g->n_rates, 32, p->rates[k])) g->more = true;
+	g->more |= p->more;
+	g->continuous |= p->continuous;
+	if (p->lo < g->lo) g->lo = p->lo;
+	if (p->hi > g->hi) g->hi = p->hi;
+	if (p->bits > d->bits_max) d->bits_max = p->bits;
+	if (!d->bits_min || p->bits < d->bits_min) d->bits_min = p->bits;
+}
+
 // An altset's format, from its Format: line: 'p' PCM (S16_LE, S24_3LE, S32_LE, U8, FLOAT_LE), 'd' native DSD, with its bits per sample in *dsd_bits; 0 anything else
 static char stream_kind(const char *fmt, int *dsd_bits) {
 	if (!strncmp(fmt, "DSD_U", 5)) { *dsd_bits = atoi(fmt + 5); return *dsd_bits > 0 ? 'd' : 0; }
@@ -528,31 +552,40 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 	// the playback altsets (their format's bits) and the running one
 	int altset = -1, alt_bits[16] = { 0 }, run_alt = -1, dsd_bits = 0;
 	char kind = 0; // the altset's format (stream_kind)
+	struct audio_pcm alt = { 0 }; // its PCM, till the next altset (pcm_add)
 	bool playback = false;
 	d->rate_min = 1 << 30;
 	while (fgets(line, sizeof line, f)) {
+		char *v;
+		// an altset's done: at the next, or the end of playback's
+		if (kind == 'p' && (strstr(line, "Altset ") || strstr(line, "Interface ") || !strncmp(line, "Capture:", 8)) && !strstr(line, "Altset = ") && !strstr(line, "EP ")) {
+			pcm_add(d, &alt);
+			kind = 0;
+		}
 		if (!strncmp(line, "Playback:", 9)) { playback = true; continue; }
 		if (!strncmp(line, "Capture:", 8)) playback = false;
 		if (!playback) continue;
-		char *v;
 		if (strstr(line, "Status: Running")) d->running = true;
 		else if ((v = strstr(line, "Altset = "))) run_alt = atoi(v + 9);
 		else if ((v = strstr(line, "Momentary freq = "))) d->run_rate = atoi(v + 17);
-		else if ((v = strstr(line, "Altset "))) { altset = atoi(v + 7); kind = 0; }
+		else if ((v = strstr(line, "Altset ")) && !strstr(line, "EP ")) { altset = atoi(v + 7); kind = 0; }
 		else if ((v = strstr(line, "Format: "))) {
 			char fmt[32] = "";
 			sscanf(v + 8, "%31s", fmt);
 			kind = stream_kind(fmt, &dsd_bits);
+			memset(&alt, 0, sizeof alt);
+			alt.lo = 1 << 30;
+			// its bits from the format, till a Bits: line says (24 in S32_LE, say)
+			alt.bits = !strncmp(fmt, "FLOAT", 5) ? 32 : atoi(fmt + (fmt[0] == 'S' || fmt[0] == 'U' ? 1 : 0));
+			if (altset >= 0 && altset < 16) alt_bits[altset] = kind == 'p' ? alt.bits : 0;
 		}
 		else if ((v = strstr(line, "Channels: ")) && atoi(v + 10) > d->channels) d->channels = atoi(v + 10);
 		else if (strstr(line, "Endpoint:") && strstr(line, "(ASYNC)")) d->async = true;
 		else if ((v = strstr(line, "Bits: "))) {
 			int b = atoi(v + 6);
-			if (altset >= 0 && altset < 16) alt_bits[altset] = kind == 'p' ? b : 0;
-			if (kind != 'p') continue; // (DSD's bits aren't PCM's)
-			if (b > d->bits_max) d->bits_max = b;
-			if (!d->bits_min || b < d->bits_min) d->bits_min = b;
-			if (b > 0) list_add(d->bits, &d->n_bits, 8, b);
+			if (kind != 'p' || b <= 0) continue; // (DSD's bits aren't PCM's)
+			if (altset >= 0 && altset < 16) alt_bits[altset] = b;
+			alt.bits = b;
 		} else if ((v = strstr(line, "Rates: ")) && kind == 'd') {
 			// native DSD: its rate in samples of dsd_bits bits, so DSD64 (2.8224 MHz) is 88200 at DSD_U32
 			for (char *p = v + 7; *p;) {
@@ -563,19 +596,22 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 				} else p++;
 			}
 		} else if ((v = strstr(line, "Rates: ")) && kind == 'p') {
-			if (strstr(v, "continuous")) d->rates_continuous = true;
+			if (strstr(v, "continuous")) alt.continuous = true;
 			for (char *p = v + 7; *p;) {
 				if (*p >= '0' && *p <= '9') {
 					int r = (int)strtol(p, &p, 10);
 					if (r >= 8000) {
 						if (r < d->rate_min) d->rate_min = r;
 						if (r > d->rate_max) d->rate_max = r;
-						if (!list_add(d->rates, &d->n_rates, 32, r)) d->rates_more = true;
+						if (r < alt.lo) alt.lo = r;
+						if (r > alt.hi) alt.hi = r;
+						if (!list_add(alt.rates, &alt.n_rates, 32, r)) alt.more = true;
 					}
 				} else p++;
 			}
 		}
 	}
+	if (kind == 'p') pcm_add(d, &alt); // (the last)
 	fclose(f);
 	if (d->rate_min == 1 << 30) d->rate_min = 0;
 	if (d->running && run_alt >= 0 && run_alt < 16) d->run_bits = alt_bits[run_alt];

@@ -340,9 +340,14 @@ void audio_test_seen(void);    // a "couldn't" has been said
 struct audio_dac {
 	char name[80], speed[24];    // "Audient iD4", "high speed"
 	int bits_min, bits_max, rate_min, rate_max, channels; // (PCM: its bits and rates)
-	int rates[32], n_rates, bits[8], n_bits; // every PCM rate and bit depth it takes, lowest first
-	bool rates_continuous;       // any rate from rate_min to rate_max (rates then has the ends)
-	bool rates_more;             // more rates than rates[] holds: rate_min to rate_max is all that's sure
+	struct audio_pcm {           // the PCM it takes, a bit depth each (its altsets together), lowest first:
+		int bits;
+		int rates[32], n_rates;  // ... every rate, lowest first
+		bool continuous;         // ... or any from lo to hi (rates then has the ends)
+		bool more;               // ... more rates than rates[] holds: lo to hi is all that's sure
+		int lo, hi;
+	} pcm[8];
+	int n_pcm;
 	int dsd[8], n_dsd;           // native DSD it takes (not DSD over PCM, which looks like PCM), as DSD64's 64, lowest first
 	bool async;                  // it keeps the time itself (an asynchronous USB endpoint)
 	bool running;                // playing now, with

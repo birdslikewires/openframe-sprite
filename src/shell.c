@@ -4660,39 +4660,55 @@ static void aud_dac_show(void) {
 	const char *sp = !strcmp(d.speed, "high speed") ? STR_AUDIO_DAC_USB2
 		       : !strcmp(d.speed, "full speed") ? STR_AUDIO_DAC_USB1
 		       : !strcmp(d.speed, "super speed") ? STR_AUDIO_DAC_USB3 : d.speed;
-	// PCM: every bit depth and rate it takes (not a range: one may take 96 kHz but not 88.2)
-	char items[32][12], list[400], bits[420] = "", rates[420] = "", pcm[1300], dsd[420] = "", now[80];
-	for (int i = 0; i < d.n_bits; i++) snprintf(items[i], sizeof items[i], "%d", d.bits[i]);
-	or_list(items, d.n_bits, list, sizeof list);
-	if (d.n_bits) snprintf(bits, sizeof bits, STR_AUDIO_DAC_BITS, list);
-	bool range = (d.rates_continuous || d.rates_more) && d.rate_max > d.rate_min;
-	if (range) {
-		char lo[12], hi[12];
-		khz_num(d.rate_min, lo, sizeof lo);
-		khz_num(d.rate_max, hi, sizeof hi);
-		snprintf(list, sizeof list, STR_AUDIO_DAC_RANGE, lo, hi);
-		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
-	} else if (d.n_rates) {
-		for (int i = 0; i < d.n_rates; i++) khz_num(d.rates[i], items[i], sizeof items[i]);
-		or_list(items, d.n_rates, list, sizeof list);
-		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
-	}
-	snprintf(pcm, sizeof pcm, bits[0] && rates[0] ? STR_AUDIO_DAC_PCM : "%s%s", bits, rates);
-	// Too long for one line: the bit depths, then the rates a line for each family (44.1 kHz's multiples, and the rest: 48 kHz's), as hi-res DACs are told of
+	// PCM: every bit depth and rate it takes (not a range: one may take 96 kHz but not 88.2).
+	// Bit depths that take the same rates share a line ("16 or 24-bit, ..."), each set of rates a line of its own.
+	char items[32][12], list[400], dsd[420] = "", now[80];
+	char pcm[2000] = "";
 	lv_obj_update_layout(aud_dac_card);
 	int32_t room = lv_obj_get_content_width(aud_dac_val[DAC_PCM]);
-	if (!range && d.n_rates > 1 && room > 0 && lv_text_get_width(pcm, (uint32_t)strlen(pcm), &lv_font_montserrat_16, 0) > room) {
-		size_t l = (size_t)snprintf(pcm, sizeof pcm, "%s", bits);
-		for (int fam = 0; fam < 2; fam++) {
-			int n = 0;
-			for (int i = 0; i < d.n_rates; i++)
-				if ((d.rates[i] % 11025 == 0) == (fam == 0)) khz_num(d.rates[i], items[n++], sizeof items[n - 1]);
-			if (!n) continue;
-			or_list(items, n, list, sizeof list);
-			char line[420];
-			snprintf(line, sizeof line, STR_AUDIO_DAC_RATES, list);
-			if (l < sizeof pcm) l += (size_t)snprintf(pcm + l, sizeof pcm - l, "%s%s", l ? "\n" : "", line);
+	bool done[8] = { false };
+	size_t pl = 0;
+	for (int g = 0; g < d.n_pcm; g++) {
+		if (done[g]) continue;
+		const struct audio_pcm *p = &d.pcm[g];
+		int nb = 0;
+		for (int h = g; h < d.n_pcm; h++) {
+			const struct audio_pcm *q = &d.pcm[h];
+			if (q->n_rates != p->n_rates || q->continuous != p->continuous || q->more != p->more ||
+			    q->lo != p->lo || q->hi != p->hi || memcmp(q->rates, p->rates, sizeof(int) * (size_t)p->n_rates)) continue;
+			done[h] = true;
+			snprintf(items[nb++], sizeof items[0], "%d", q->bits);
 		}
+		char bits[420], rates[420] = "", one[860];
+		or_list(items, nb, list, sizeof list);
+		snprintf(bits, sizeof bits, STR_AUDIO_DAC_BITS, list);
+		bool range = (p->continuous || p->more) && p->hi > p->lo;
+		if (range) {
+			char lo[12], hi[12];
+			khz_num(p->lo, lo, sizeof lo);
+			khz_num(p->hi, hi, sizeof hi);
+			snprintf(list, sizeof list, STR_AUDIO_DAC_RANGE, lo, hi);
+			snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
+		} else {
+			for (int i = 0; i < p->n_rates; i++) khz_num(p->rates[i], items[i], sizeof items[i]);
+			or_list(items, p->n_rates, list, sizeof list);
+			snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
+		}
+		snprintf(one, sizeof one, STR_AUDIO_DAC_PCM, bits, rates);
+		// too long for one line: its bit depths, then its rates a line for each family (44.1 kHz's multiples, and the rest: 48 kHz's), as hi-res DACs are told of
+		if (!range && p->n_rates > 1 && room > 0 && lv_text_get_width(one, (uint32_t)strlen(one), &lv_font_montserrat_16, 0) > room) {
+			size_t l = (size_t)snprintf(one, sizeof one, "%s", bits);
+			for (int fam = 0; fam < 2; fam++) {
+				int n = 0;
+				for (int i = 0; i < p->n_rates; i++)
+					if ((p->rates[i] % 11025 == 0) == (fam == 0)) khz_num(p->rates[i], items[n++], sizeof items[0]);
+				if (!n) continue;
+				or_list(items, n, list, sizeof list);
+				snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
+				if (l < sizeof one) l += (size_t)snprintf(one + l, sizeof one - l, "\n%s", rates);
+			}
+		}
+		if (pl < sizeof pcm) pl += (size_t)snprintf(pcm + pl, sizeof pcm - pl, "%s%s", pl ? "\n" : "", one);
 	}
 	// DSD, native: DSD64, DSD128...
 	for (int i = 0; i < d.n_dsd; i++) snprintf(items[i], sizeof items[i], STR_AUDIO_DAC_DSD, d.dsd[i]);
