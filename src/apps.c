@@ -18,13 +18,15 @@
 //   kind=service         (a service: no tile; it runs in the background, started by the helper at boot, and is switched on and off in Settings, Services)
 //   web=9000             (a service's own web page, on this port: Services shows its address, and a QR code to it)
 //   allow=network sound  (what a sandboxed app may have beyond the display: network, sound to play, microphone to record too, music, media (the owner's files, to read and write), and lowports for a service; read by the helper)
-//   option.remote=Allow remote control   (a switch of the app's own in its tile's sheet, up to two, in the order they come, with:
+//   option.remote=Allow remote control   (a switch of the app's own in its tile's sheet, up to two (a service's settings take three), in the order they come, with:
 //   option.remote.note=Anyone on your network can control it.   (a line or two under it)
 //   option.remote.default=on                   (on or off, as it is until it's changed; off if not given)
 //   option.remote.off=-e -1                    (arguments the helper adds to exec= while it's off, or .on= while it's on)
 //                        set in settings/interface.txt as app.<id>.<name>=on|off)
 //   option.name.type=name   (typed, not a switch: text, or name, for a name that's the OpenFrame's own while it's empty; a service's
-//                        only for now, in its settings in Services; given to it as SPRITE_OPTION_NAME, and not at all while empty)
+//                        only for now, in its settings in Services; given to it as SPRITE_OPTION_NAME, and not at all while empty;
+//                        up to 120 characters typed, or 40 for a name)
+//   option.server.empty=Found on the network   (what a typed one shows while it's empty, in place of None)
 // Comments go on lines of their own.
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -106,6 +108,7 @@ static void manifest_option(struct sprite_app *a, const char *k, const char *v) 
 	if (!dot) snprintf(o->label, sizeof o->label, "%s", v);
 	else if (!strcmp(dot, ".note")) snprintf(o->note, sizeof o->note, "%s", v);
 	else if (!strcmp(dot, ".default")) o->on_default = !strcmp(v, "on");
+	else if (!strcmp(dot, ".empty")) snprintf(o->empty, sizeof o->empty, "%s", v);
 	else if (!strcmp(dot, ".type")) { o->own_name = !strcmp(v, "name"); o->text = o->own_name || !strcmp(v, "text"); }
 }
 
@@ -148,6 +151,7 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 	int n = 0; // an option with no label (only its arguments, say) isn't one; nor is a typed one of an app's, whose sheet has only switches (typed options are a service's, for now)
 	for (int i = 0; i < a->n_options; i++)
 		if (a->options[i].label[0] && (a->service || !a->options[i].text)) a->options[n++] = a->options[i];
+	if (!a->service && n > APP_SWITCHES) n = APP_SWITCHES;
 	for (int i = n; i < APP_OPTIONS; i++) memset(&a->options[i], 0, sizeof a->options[i]); // (compared as a whole by apps_rescan)
 	a->n_options = a->saver ? 0 : n; // (a screensaver has no sheet; a service's are in its settings, in Services)
 	if (!a->exec[0]) { wlr_log(WLR_ERROR, "%s: no exec", path); return false; }

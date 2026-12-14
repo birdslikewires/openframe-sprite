@@ -4117,6 +4117,7 @@ static char share_addr[208], share_user[136];
 static void share_add_now(const char *password);
 static void svc_opt_save(const char *text);
 static char entry_opt_label[64], entry_opt_hint[256]; // a service's typed option: its name, and the note under the field
+static bool entry_opt_name; // and whether it's a name (40 characters, as a name's shown everywhere), not text (120: a line of a program's own options, say)
 
 static void entry_go_clicked(lv_event_t *e) {
 	if (lv_obj_has_state(entry_go, LV_STATE_DISABLED)) return;
@@ -4177,7 +4178,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 							 : mode == ENTRY_SSH ? STR_ENTRY_SET
 							 : mode == ENTRY_DEVNAME || mode == ENTRY_OPTION ? STR_COMMON_SAVE
 							 : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_ADD : STR_WIFI_CONNECT);
-	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? 40 : mode >= ENTRY_SHARE_USER ? 128 : 64);
+	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? (entry_opt_name ? 40 : 120) : mode >= ENTRY_SHARE_USER ? 128 : 64);
 	lv_textarea_set_password_mode(entry_ta, !plain);
 	if (plain) lv_obj_add_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_remove_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
@@ -8836,6 +8837,7 @@ static void svc_opt_type(lv_event_t *e) {
 	svc_opts_i = i;
 	const struct sprite_app_option *o = &a->options[i];
 	snprintf(entry_opt_label, sizeof entry_opt_label, "%s", o->label);
+	entry_opt_name = o->own_name;
 	snprintf(entry_opt_hint, sizeof entry_opt_hint, "%s", o->note[0] ? o->note : o->own_name ? STR_SERVICES_OWN_NAME_HINT : "");
 	char v[128];
 	snprintf(v, sizeof v, "%s", apps_option_text(a, i));
@@ -8899,12 +8901,16 @@ static void svc_opt_row(lv_obj_t *card, const struct sprite_app *a, int i) {
 		char own[96];
 		svc_own_name(own, sizeof own);
 		snprintf(v, sizeof v, STR_SERVICES_OWN_NAME, own);
-	} else snprintf(v, sizeof v, "%s", STR_COMMON_NONE);
+	} else snprintf(v, sizeof v, "%s", o->empty[0] ? o->empty : STR_COMMON_NONE);
 	lv_obj_t *l2 = lv_label_create(text);
 	lv_label_set_text(l2, v);
-	lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(l2, LV_PCT(100));
 	lv_obj_set_style_text_font(l2, &pkg_font_16, 0);
+	// Something typed that isn't a name (a line of a program's own options, say) on one line, ending in ... if it's longer: wrapped, it broke after a hyphen, splitting -o from its o. It's there in full to change, a tap away.
+	if (set[0] && !o->own_name) {
+		lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
+		lv_obj_set_height(l2, lv_font_get_line_height(&pkg_font_16));
+	} else lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
 	lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
 	lv_obj_t *box = lv_obj_create(r);
 	lv_obj_remove_style_all(box);

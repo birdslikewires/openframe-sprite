@@ -59,7 +59,8 @@
 
 struct sprite_view;
 
-#define APP_OPTIONS 2 // an app's own switches, at most (two, with notes of 120 characters, and open at startup, fill the sheet)
+#define APP_OPTIONS 3 // a service's options, at most (three rows fill its settings)
+#define APP_SWITCHES 2 // and an app's own switches (two, with notes of 120 characters, and open at startup, fill the sheet)
 struct sprite_app {
 	char id[64];
 	char name[64];
@@ -85,6 +86,7 @@ struct sprite_app {
 		char name[24];
 		char label[64];  // (40 characters, some perhaps of two bytes)
 		char note[256];   // (120)
+		char empty[64];   // (.empty=, 40) what a typed one shows while it's empty, in place of None (Found on the network, say)
 		bool on_default;
 		bool text;       // typed (.type=text or name), not a switch
 		bool own_name;   // (.type=name) a name, which empty means the OpenFrame's own
