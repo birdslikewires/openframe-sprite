@@ -114,6 +114,8 @@ static bool alarms_live;            // the shell's built, and the compositor wit
 static void al_ring_audio(void);
 static const char *own_card(char *ctl, size_t n);
 static void ring_vols_leftover(void);
+static bool ring_alert(void);
+static bool ring_decide(void);
 static void al_bell_update(void);
 static void al_bell_place(void);
 static void alarms_page_open(void);
@@ -4533,6 +4535,8 @@ static struct aud_card { char id[32], kind[8], usbid[12], name[80]; } aud_cards[
 static int aud_n;
 static char aud_out[32], aud_kind[8], aud_mixer[64];
 static bool aud_direct, aud_managed = true, aud_known;
+static char aud_mute[64]; // the control that silences what plays for an alarm (of-audio's mute=: Playback, or a direct DAC's own), "" for none
+static bool aud_alert;    // of-audio has an alert device, for alarms: the OpenFrame's own card, never a DAC
 static bool aud_rate48, aud_rate_known; // the mixer at 48 kHz (of-audio's mixer_rate), and whether it says
 static lv_obj_t *aud_src; // what AirPlay's sending, under the outputs, while it plays
 static lv_obj_t *aud_list, *aud_vol_head, *aud_now, *aud_slider_row, *aud_slider, *aud_direct_row, *aud_note;
@@ -4690,8 +4694,8 @@ static void aud_status_done(char *reply, void *data) {
 	char playing[8][80]; // what's playing (of-audio's holder= lines): its units
 	int n_playing = 0;
 	aud_n = 0;
-	aud_out[0] = aud_kind[0] = aud_mixer[0] = 0;
-	aud_direct = aud_rate48 = aud_rate_known = false;
+	aud_out[0] = aud_kind[0] = aud_mixer[0] = aud_mute[0] = 0;
+	aud_direct = aud_rate48 = aud_rate_known = aud_alert = false;
 	char *save = NULL;
 	for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
 		if (!strncmp(l, "card=", 5) && aud_n < AUD_CARDS_MAX) {
@@ -4705,6 +4709,8 @@ static void aud_status_done(char *reply, void *data) {
 		else if (!strncmp(l, "kind=", 5)) snprintf(aud_kind, sizeof aud_kind, "%s", l + 5);
 		else if (!strncmp(l, "mixer=", 6)) snprintf(aud_mixer, sizeof aud_mixer, "%s", l + 6);
 		else if (!strncmp(l, "direct=", 7)) aud_direct = !strcmp(l + 7, "yes");
+		else if (!strncmp(l, "alert=", 6)) aud_alert = !strcmp(l + 6, "yes");
+		else if (!strncmp(l, "mute=", 5)) snprintf(aud_mute, sizeof aud_mute, "%s", l + 5);
 		else if (!strncmp(l, "managed=", 8)) aud_managed = !strcmp(l + 8, "yes");
 		else if (!strncmp(l, "mixer_rate=", 11)) { aud_rate_known = true; aud_rate48 = !strcmp(l + 11, "48000"); }
 		else if (!strncmp(l, "holder=", 7) && n_playing < 8) snprintf(playing[n_playing++], sizeof playing[0], "%s", l + 7);
@@ -4734,9 +4740,10 @@ static void aud_status_done(char *reply, void *data) {
 	aud_show();
 	bar_aud_update();
 	// an alarm ringing: its volume on the cards there are now (one that rang as Sprite started,
-	// before this was known; or the output's changed), and its bell on the OpenFrame's own card
-	// too while the output's a DAC. Otherwise a volume never put back, back.
-	if (ring_up) audio_alarm_extra(own_card(NULL, 0));
+	// before this was known; or the output's changed), and, without of-audio's alert device, its
+	// bell on the OpenFrame's own card too while the output's a DAC. Otherwise a volume never put back, back.
+	if (ring_up) audio_alarm_extra(ring_alert() ? NULL : own_card(NULL, 0));
+	if (ring_up) ring_decide();
 	al_ring_audio();
 	ring_vols_leftover();
 }
@@ -7638,13 +7645,14 @@ static struct alarm al_edit;      // ... as it's being set
 static lv_obj_t *al_hour, *al_min, *al_ampm, *al_days[7], *al_days_text, *al_delete;
 static lv_obj_t *ring_scr, *ring_label, *ring_snooze;
 static lv_timer_t *ring_timer;
-// The cards whose volume is the alarm's while it rings (al_ring_audio), and what each was
-#define RING_VOLS 2
-static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set)
+// The cards whose volume is the alarm's while it rings (al_ring_audio), and the control muting what plays (mute), and what each was
+#define RING_VOLS 3
+static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; bool mute; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set)
 static int ring_vols_n;
 static lv_timer_t *ring_vol_timer;     // waiting for the sound to start, to raise the volume in its silence
 static lv_timer_t *ring_hush_timer;    // ... and before that, the cards turned down, for what was playing to stop
 static bool ring_hushing;              // (meanwhile: the alarm's volume is 0)
+static bool ring_decided;              // whether what plays is muted or stopped has been decided (it waits for of-audio's status, ringing as Sprite starts)
 static lv_timer_t *ring_restore_timer; // ... and after it's stopped, to put the volume back once it's quite gone
 static uint32_t ring_vol_wait;
 static char ring_name[80];             // what the ring screen says (the alarm's name)
@@ -8237,12 +8245,36 @@ static void build_alarm(lv_obj_t *scr) {
 // directory too (alarm-volume, a line each: card, control, level), so if Sprite starts again
 // while it rings, or before it put it back, it's that that's put back.
 //
-// Before any of that, the cards are turned right down (muted, where they can be), and what was
-// playing is told to stop. Only once it's had RING_HUSH_MS to go (Lyrion to pause its player,
-// Shairport Sync's service to stop, and the mixer's last 0.4 s to play out) does the alarm's
-// sound start: else what was playing is heard for a moment at the alarm's volume.
+// An alarm rings on the OpenFrame's own card alone (its speaker, or the headphone socket), never a
+// DAC: of-audio's alert device. What's playing carries on, unheard: of-audio's Playback, the
+// software control everything else goes through, is turned right down (direct to a DAC, the
+// DAC's own control), and put back as the alarm's volume is, so it's heard again after. A
+// direct DAC with no control that silences it can't be muted, so what plays stops for good,
+// as for anything newer.
+// Before any of that, the cards are turned right down (muted, where they can be). Where the
+// alarm shares a card with what plays (the OpenFrame's own as the output), its sound starts
+// only once the mixer's last 0.4 s has played out, RING_MUTE_MS (or, stopping what plays,
+// RING_HUSH_MS, for Lyrion to pause its player and Shairport Sync's service to stop): else
+// that's heard for a moment at the alarm's volume. On a card of its own, it starts at once.
+// Before of-audio had an alert device, it rang on the output, and the OpenFrame's own card
+// too while that's a DAC, and what played stopped.
 #define RING_RESTORE_MS 400
 #define RING_HUSH_MS 2000
+#define RING_MUTE_MS 600
+
+// of-audio's alert device is there (alarms on the OpenFrame's own card alone)
+static bool ring_alert(void) { return aud_known && aud_managed && aud_alert; }
+// ... and what plays can be muted (else it's stopped)
+static bool ring_mutes(void) { return ring_alert() && aud_mute[0] && audio_mutes(aud_out, aud_mute); }
+
+// What plays muted for the alarm, or stopped, once (true if it was stopped, and playing)
+static bool ring_decide(void) {
+	if (ring_decided) return false;
+	ring_decided = true;
+	bool mutes = ring_mutes();
+	fprintf(stderr, "sprite: alarm: %s\n", mutes ? "what plays muted till it's over" : ring_alert() ? "what plays stopped (it can't be muted)" : "what plays stopped");
+	return nowplaying_alarm(true, mutes);
+}
 
 // The OpenFrame's own card while the sound goes to another, and the control for its volume
 static const char *own_card(char *ctl, size_t n) {
@@ -8326,13 +8358,17 @@ static void ring_vols_leftover(void) {
 // The alarm's volume on the cards it rings on (again each second while it rings: what's
 // changed it, or a card that's come or gone, is put right)
 static void al_ring_audio(void) {
-	if (!ring_up || (ring_vol_timer && !ring_hushing)) return; // (not till its sound's started, unless it's turned down meanwhile)
-	struct { const char *card, *ctl; } want[RING_VOLS];
+	if (!ring_up || (ring_vol_timer && !ring_hushing)) return; // (not till its sound's started, unless it's turned down meanwhile: what plays was muted already, as it began)
+	struct { const char *card, *ctl; bool mute; } want[RING_VOLS];
 	int nw = 0;
 	char own_ctl[64];
-	if (aud_can_slide()) { want[nw].card = aud_out; want[nw++].ctl = aud_mixer; }
 	const char *own = own_card(own_ctl, sizeof own_ctl);
-	if (own && own_ctl[0]) { want[nw].card = own; want[nw++].ctl = own_ctl; }
+	bool builtin = !strcmp(aud_kind, "builtin");
+	// the alarm's volume: on the OpenFrame's own card (the output, or beside a DAC), and, before of-audio's alert device, on a DAC that's the output too
+	if (aud_can_slide() && (builtin || !ring_alert())) { want[nw].card = aud_out; want[nw].ctl = aud_mixer; want[nw++].mute = false; }
+	if (own && own_ctl[0]) { want[nw].card = own; want[nw].ctl = own_ctl; want[nw++].mute = false; }
+	// what plays, muted
+	if (ring_mutes()) { want[nw].card = aud_out; want[nw].ctl = aud_mute; want[nw++].mute = true; }
 	bool changed = false;
 	// a card it's not rung on any more (the output's changed): back to what it was
 	for (int i = 0; i < ring_vols_n;) {
@@ -8353,6 +8389,7 @@ static void al_ring_audio(void) {
 		snprintf(v->ctl, sizeof v->ctl, "%s", want[k].ctl);
 		if (!ring_vol_from_file(v) && !audio_volume_save(v->card, v->ctl, &v->lvl)) continue;
 		v->set = -1;
+		v->mute = want[k].mute;
 		ring_vols_n++;
 		changed = true;
 	}
@@ -8360,7 +8397,7 @@ static void al_ring_audio(void) {
 	for (int i = 0; i < ring_vols_n; i++) {
 		const char *c = ring_vols[i].card, *ctl = ring_vols[i].ctl;
 		if (ring_vols[i].set >= 0 && audio_volume(c, ctl) == ring_vols[i].set) continue;
-		if (ring_hushing) { audio_set_volume(c, ctl, 0); ring_vols[i].set = audio_volume(c, ctl); continue; } // (0 mutes, where the card can)
+		if (ring_hushing || ring_vols[i].mute) { audio_set_volume(c, ctl, 0); ring_vols[i].set = audio_volume(c, ctl); continue; } // (0 mutes, where the card can)
 		audio_set_volume(c, ctl, ring_volume);
 		// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
 		for (int v = ring_volume + 1; audio_volume(c, ctl) <= 0 && v <= 100; v++) audio_set_volume(c, ctl, v);
@@ -8374,7 +8411,7 @@ static void ring_vol_wait_tick(lv_timer_t *t);
 static void ring_sound_start(void) {
 	ring_hushing = false;
 	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1;
-	audio_alarm_start(own_card(NULL, 0));
+	audio_alarm_start(ring_alert() ? "alert" : NULL, ring_alert() ? NULL : own_card(NULL, 0));
 	ring_vol_wait = lv_tick_get();
 	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
 }
@@ -8396,7 +8433,7 @@ static void ring_restore_tick(lv_timer_t *t) {
 	lv_timer_delete(ring_restore_timer);
 	ring_restore_timer = NULL;
 	ring_vols_restore();
-	nowplaying_alarm(false); // (nothing carries on: what was playing stopped as it rang)
+	nowplaying_alarm(false, false); // (what was muted is heard again, as its volume's put back: what stopped stays stopped)
 }
 
 static void ring_snooze_clicked(lv_event_t *e) {
@@ -8487,9 +8524,10 @@ void shell_alarm_ring(const struct alarm *a) {
 	ring_up = true;
 	sprite_set_alarm(true);
 	// Its sound: the cards turned right down first, so whatever's playing is silenced at once, and
-	// told to stop. Once it's had time to (if anything was), the alarm's sound starts, and the
-	// cards' volume is the alarm's once it has (al_ring_audio). A volume still to be put back
-	// from one just before stays as it is: what's kept is what it was before that.
+	// muted (or told to stop). Once what's still in the mixer has played out (if it shares the
+	// alarm's card), the alarm's sound starts, and the cards' volume is the alarm's once it has
+	// (al_ring_audio). A volume still to be put back from one just before stays as it is: what's
+	// kept is what it was before that.
 	if (ring_restore_timer) {
 		lv_timer_delete(ring_restore_timer);
 		ring_restore_timer = NULL;
@@ -8501,9 +8539,15 @@ void shell_alarm_ring(const struct alarm *a) {
 	}
 	ring_hushing = true;
 	al_ring_audio();
-	bool stopped = nowplaying_alarm(true);
+	uint32_t wait = RING_HUSH_MS; // (where the sound goes not known yet, ringing as Sprite starts: decided once it is, and its sound waits meanwhile)
+	ring_decided = false;
+	if (aud_known) {
+		bool mutes = ring_mutes(), stopped = ring_decide();
+		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin"); // (what plays, on the alarm's card)
+		wait = !shares ? 0 : mutes ? RING_MUTE_MS : stopped ? RING_HUSH_MS : 0;
+	}
 	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }
-	else if (stopped) ring_hush_timer = lv_timer_create(ring_hush_tick, RING_HUSH_MS, NULL);
+	else if (wait) ring_hush_timer = lv_timer_create(ring_hush_tick, wait, NULL);
 	else ring_sound_start();
 	if (!ring_timer) ring_timer = lv_timer_create(ring_tick, 1000, NULL);
 	sprite_request_frame();

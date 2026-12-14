@@ -230,7 +230,7 @@ void shell_clock_stamp(void);                 // shell.c: the time as Sprite sto
 // to full over its first half minute; into ALSA's default and, while that's a USB DAC, the
 // OpenFrame's own card as well (extra_card; NULL for none). An output that won't play is
 // tried again each second.
-void audio_alarm_start(const char *extra_card);
+void audio_alarm_start(const char *dev, const char *extra_card); // dev: of-audio's alert, or NULL for the default
 void audio_alarm_extra(const char *card);     // the OpenFrame's own card as well, from now (NULL: not)
 void audio_alarm_stop(void);
 int audio_alarm_state(void);                  // 0 not playing, 1 playing, -1 nothing will play it (still tried)
@@ -250,7 +250,7 @@ void nowplaying_asleep(bool asleep);          // the screen's off: nothing to dr
 void nowplaying_open(void);                   // from the bar's note: over everything, till a touch
 void nowplaying_close(void);                  // a touch: it goes (and the screensaver with it)
 void nowplaying_app_gone(const char *id);     // apps.c: an app's ended, its session (if it had one) with it
-bool nowplaying_alarm(bool on);               // an alarm rings (whatever plays stops, for good: true if anything was), or it's over (nothing carries on)
+bool nowplaying_alarm(bool on, bool muted);   // an alarm rings, over what plays muted (it carries on, unheard), or stopping it for good (true if anything was playing); or it's over
 void shell_nowplaying_show(void);             // shell.c: Now Playing opened, as the bar's note opens it (what's open over the bar put away first)
 bool nowplaying_format(char *o, size_t n, int mixed, void (*rate)(int, char *, size_t)); // what AirPlay's sending, and the rate it's played at (mixed: the mixer's; 0: direct) (Settings, Audio)
 void shell_nowplaying_changed(void);          // shell.c: the bar's note shows while something's playing
@@ -332,6 +332,7 @@ bool audio_set_volume(const char *card, const char *ctl, int pct); // audio.c: A
 struct audio_level { long raw[2]; int sw[2]; };  // a control's level, exactly, to put back
 bool audio_volume_save(const char *card, const char *ctl, struct audio_level *l);
 void audio_volume_restore(const char *card, const char *ctl, const struct audio_level *l);
+bool audio_mutes(const char *card, const char *ctl); // turned right down, it's silence (a switch, a mute at the bottom)
 bool audio_test_sound(void);   // left, then right, then both (false if it's already playing)
 int audio_test_state(void);    // 0 idle, 1 left, 2 right, 3 both, -1 it couldn't play
 void audio_test_seen(void);    // a "couldn't" has been said

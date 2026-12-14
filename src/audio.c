@@ -133,6 +133,15 @@ bool audio_volume_save(const char *card, const char *ctl, struct audio_level *l)
 	}
 	return true;
 }
+// Whether the control turned right down (audio_set_volume's 0) is silence: a switch, a bottom that's a mute, or one so low (-90 dB) it's as good as one. of-audio's Playback is: a software control, and at 0 it's silence (tried: every sample 0), though its scale says -51 dB. A DAC's whose lowest is only quiet isn't, nor one that says nothing in dB.
+bool audio_mutes(const char *card, const char *ctl) {
+	if (!mixer_open(card, ctl)) return false;
+	if (!strcmp(ctl, "Playback") || snd_mixer_selem_has_playback_switch(el)) return true;
+	long min, max;
+	if (snd_mixer_selem_get_playback_dB_range(el, &min, &max) < 0 || min >= max) return false;
+	return min == SND_CTL_TLV_DB_GAIN_MUTE || min <= -9000;
+}
+
 void audio_volume_restore(const char *card, const char *ctl, const struct audio_level *l) {
 	if (!mixer_open(card, ctl)) return;
 	for (int c = 0; c < 2; c++) {
@@ -300,6 +309,7 @@ static pthread_t al_thread;
 static bool al_running;          // al_thread is there to be joined
 static pthread_mutex_t al_lock = PTHREAD_MUTEX_INITIALIZER;
 static char al_extra[40];        // the OpenFrame's own card, while the sound goes elsewhere (under al_lock)
+static char al_main[32];         // where it plays: of-audio's alert (the OpenFrame's own card, never a DAC), or the default before of-audio had one
 
 static const struct ts_note al_notes[] = {
 	{ 0.00, 1318.51, 0.28, 0 }, { 0.17, 1046.50, 0.28, 0 }, { 0.34, 1318.51, 0.28, 0 }, { 0.51, 1046.50, 0.40, 0 }, // E6 C6 E6 C6
@@ -382,7 +392,9 @@ static void *al_play(void *arg) {
 	for (long f = 0; f < total; f++)
 		for (int k = 0; k < N; k++) phrase[f] += ts_osc_next(&osc[k], f);
 	struct al_slot slot[AL_SLOTS] = { 0 };
-	snprintf(slot[AL_MAIN].dev, sizeof slot[AL_MAIN].dev, "default");
+	pthread_mutex_lock(&al_lock);
+	snprintf(slot[AL_MAIN].dev, sizeof slot[AL_MAIN].dev, "%s", al_main);
+	pthread_mutex_unlock(&al_lock);
 	double began = now_s();
 	while (!al_stop) {
 		double now = now_s();
@@ -430,8 +442,11 @@ static void *al_play(void *arg) {
 	return NULL;
 }
 
-void audio_alarm_start(const char *extra_card) {
+void audio_alarm_start(const char *dev, const char *extra_card) {
 	audio_alarm_stop();
+	pthread_mutex_lock(&al_lock);
+	snprintf(al_main, sizeof al_main, "%s", dev && dev[0] ? dev : "default");
+	pthread_mutex_unlock(&al_lock);
 	audio_alarm_extra(extra_card);
 	snd_config_update_free_global(); // (where the sound goes now: see audio_test_sound)
 	al_stop = false;

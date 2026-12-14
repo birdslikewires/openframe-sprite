@@ -43,8 +43,13 @@
 // and what it still sends is left aside till it starts again itself. AirPlay starting does the
 // same to an app that plays. An app starting while AirPlay plays ends AirPlay's session: the
 // helper starts Shairport Sync's service again (its sender sees the speaker go), and what it
-// still sends for a moment after is left aside. An alarm ringing stops whatever plays, in the
-// same way, and anything that starts while it rings is stopped at once.
+// still sends for a moment after is left aside.
+//
+// An alarm isn't something playing: what plays carries on under it, muted (the shell's doing),
+// and is heard again once it's over, and anything that starts while it rings is muted too.
+// Where what plays can't be muted (a DAC direct, with no control that silences it), the alarm
+// stops it, in the same way as anything newer, and anything that starts while it rings is
+// stopped at once.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -703,7 +708,7 @@ static void airplay_drop(const char *why) {
 	if (np.active && !np.app[0]) airplay_drop_now(why);
 }
 
-static bool np_ringing; // an alarm's ringing: nothing starts playing under it
+static bool np_ringing; // an alarm's ringing, stopping what plays: nothing starts playing under it
 
 // A service's heartbeat (sprt beat, its id): its session kept going, or, one we don't know (Sprite started again since, or the session ended for want of a word), asked to say it all again.
 // One we don't know while another session's going is playing too (Sprite started again as it played on, and something else began first meanwhile): one of them stops. The service, unless what's showing started by itself (Radio's station as it opened with Sprite): the service was there first, so that one stops, and the service says it all again (its srce takes over).
@@ -1369,10 +1374,10 @@ void nowplaying_asleep(bool asleep) {
 	}
 }
 
-// An alarm's ringing (on): whatever plays stops for good, as for anything newer (an app told to stop, AirPlay's session ended), and nothing carries on after it, nor starts while it rings. True if something was playing, so its sound has a moment to go before the alarm's starts. Or it's over (off): things can start again
-bool nowplaying_alarm(bool on) {
-	np_ringing = on;
-	if (!on || !np.active) return false;
+// An alarm's ringing (on). Muted (the shell's muted what plays): it plays on, unheard, and nothing's told anything. Or not (it couldn't be muted): whatever plays stops for good, as for anything newer (an app told to stop, AirPlay's session ended), and nothing carries on after it, nor starts while it rings; true if something was playing, so its sound has a moment to go before the alarm's starts. Or it's over (off): things can start again
+bool nowplaying_alarm(bool on, bool muted) {
+	np_ringing = on && !muted;
+	if (!np_ringing || !np.active) return false;
 	bool playing = np.playing; // (paused: nothing to wait for, though it's ended all the same)
 	if (np.app[0]) app_stop("an alarm");
 	else airplay_drop("an alarm");
