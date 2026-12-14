@@ -889,7 +889,7 @@ static int np_readable(int fd, uint32_t mask, void *data) {
 
 /* ---- the screen ---- */
 
-static lv_obj_t *scr, *art_box, *art_img, *art_none, *src_row, *l_glyph, *l_from, *l_title, *l_artist, *l_album, *bar, *l_el, *l_left, *l_paused;
+static lv_obj_t *scr, *art_box, *art_img, *art_none, *src_row, *l_glyph, *l_from, *col, *l_title, *l_artist, *l_album, *l_station, *bar, *l_el, *l_left, *l_paused;
 static lv_timer_t *tick;
 
 static void fmt_time(char *o, size_t n, double s) {
@@ -935,19 +935,82 @@ static void np_tick(lv_timer_t *t) {
 	lv_timer_set_period(t, ms < 50 ? 50 : ms);
 }
 
+// The title, artist, album and station, in full: the largest sizes they all fit at, together, in the column beside the artwork.
+// Smaller sizes in turn, none under 14 px; only should even the smallest not fit is anything cut short (ending in ...), by as few lines as will do
+static const lv_font_t *const np_sizes[][3] = { // title, artist, album and station
+	{ &sprite_text_32, &sprite_text_24, &sprite_text_20 },
+	{ &sprite_text_24, &sprite_text_20, &sprite_text_20 },
+	{ &sprite_text_20, &sprite_text_20, &sprite_text_14 },
+	{ &sprite_text_20, &sprite_text_14, &sprite_text_14 },
+};
+#define NP_SIZES (int)(sizeof np_sizes / sizeof np_sizes[0])
+#define NP_ROW_GAP 10
+
+static int32_t text_h(lv_obj_t *l, const lv_font_t *f) {
+	lv_point_t p;
+	lv_text_get_size(&p, lv_label_get_text(l), f, 0, 2, NP_TEXT_W, LV_TEXT_FLAG_NONE);
+	return p.y;
+}
+
+static void np_fit(void) {
+	lv_obj_t *ls[4] = { l_title, l_artist, l_album, l_station };
+	lv_obj_update_layout(col);
+	int32_t room = lv_obj_get_content_height(col);
+	int k = 0;
+	for (; k < NP_SIZES; k++) {
+		int32_t h = 0;
+		int shown = 0;
+		for (int i = 0; i < 4; i++) {
+			if (lv_obj_has_flag(ls[i], LV_OBJ_FLAG_HIDDEN)) continue;
+			h += text_h(ls[i], np_sizes[k][i < 2 ? i : 2]);
+			shown++;
+		}
+		if (shown) h += NP_ROW_GAP * (shown - 1);
+		if (h <= room) break;
+	}
+	bool cut = k == NP_SIZES; // (too long even at the smallest: lines taken off, as few as will do, ending in ...)
+	if (cut) k = NP_SIZES - 1;
+	int lines[4] = { 0 }, total = 0, shown = 0;
+	const lv_font_t *fs[4];
+	for (int i = 0; i < 4; i++) {
+		fs[i] = np_sizes[k][i < 2 ? i : 2];
+		if (lv_obj_get_style_text_font(ls[i], 0) != fs[i]) lv_obj_set_style_text_font(ls[i], fs[i], 0);
+		if (lv_obj_has_flag(ls[i], LV_OBJ_FLAG_HIDDEN)) continue;
+		int32_t lh = lv_font_get_line_height(fs[i]) + 2;
+		lines[i] = (text_h(ls[i], fs[i]) + 2 + lh - 1) / lh;
+		total += lines[i] * lh - 2;
+		shown++;
+	}
+	if (shown) total += NP_ROW_GAP * (shown - 1);
+	// a line at a time, from whichever has most to spare (the station first, then the album and artist, and the title last, keeping two)
+	while (cut && total > room) {
+		int pick = -1;
+		for (int i = 3; i >= 0; i--) {
+			int spare = lines[i] - (i == 0 ? 2 : 1);
+			if (spare > 0 && (pick < 0 || spare > lines[pick] - (pick == 0 ? 2 : 1))) pick = i;
+		}
+		if (pick < 0) break;
+		lines[pick]--;
+		total -= lv_font_get_line_height(fs[pick]) + 2;
+	}
+	for (int i = 0; i < 4; i++)
+		lv_obj_set_style_max_height(ls[i], cut && lines[i] ? lines[i] * (lv_font_get_line_height(fs[i]) + 2) - 2 : LV_COORD_MAX, 0);
+}
+
 static void np_fill(void) {
-	// where it's from, by its glyph: AirPlay's, with the sender's name (or AirPlay's, unknown), and the playlist, if there's room (else it's cut short)
-	// an app's: its glyph (a radio's, or none), its name, and the station, unless that's the title already
-	char from[300];
+	// where it's from, by its glyph and a name: AirPlay's, with the sender's name (or AirPlay's, unknown); an app's (a radio's glyph, or none), its name
+	// its station, or AirPlay's playlist, is a line of its own under the album (an app's, unless it's the title already, or the same as a line above)
 	const char *who = np.app[0] ? np.app_name : np.sender[0] ? np.sender : STR_NOWPLAYING_AIRPLAY;
+	const char *title = np.title[0] ? np.title : np.app[0] ? (np.station[0] ? np.station : np.app_name) : STR_NOWPLAYING_AIRPLAY;
 	const char *more = np.app[0] ? (np.title[0] ? np.station : "") : np.playlist;
-	if (more[0]) snprintf(from, sizeof from, "%s  \xc2\xb7  %s", who, more);
-	else snprintf(from, sizeof from, "%s", who);
-	set_label(l_from, from);
+	if (!strcmp(more, title) || !strcmp(more, np.artist) || !strcmp(more, np.album)) more = "";
+	set_label(l_from, who);
 	set_label(l_glyph, np.app[0] ? np.app_glyph : UI_ICON_AIRPLAY);
-	set_label(l_title, np.title[0] ? np.title : np.app[0] ? (np.station[0] ? np.station : np.app_name) : STR_NOWPLAYING_AIRPLAY);
+	set_label(l_title, title);
 	set_label(l_artist, np.artist);
 	set_label(l_album, np.album);
+	set_label(l_station, more);
+	np_fit();
 	if (np.art) {
 		if (lv_image_get_src(art_img) != np.art) lv_image_set_src(art_img, np.art);
 		lv_obj_remove_flag(art_img, LV_OBJ_FLAG_HIDDEN);
@@ -1003,26 +1066,24 @@ static void np_build(void) {
 	lv_obj_set_style_text_color(art_none, lv_color_hex(C_NP_DIM), 0);
 	lv_obj_center(art_none);
 
-	// Beside it, a little in from its top and foot: the title, artist and album, from the top;
+	// Beside it, a little in from its top and foot: the title, artist, album and station (or playlist), from the top;
 	// and from the foot up, the times (gone, and left), the bar, and where it's coming from
 	int x = NP_LEFT + NP_ART + NP_GAP, foot = NP_MARGIN + NP_ART - NP_INSET;
 	int times_y = foot - lv_font_get_line_height(&sprite_text_20), bar_y = times_y - 14, src_y = bar_y - 14 - 20;
-	lv_obj_t *col = lv_obj_create(scr);
+	col = lv_obj_create(scr);
 	lv_obj_remove_style_all(col);
 	lv_obj_set_size(col, NP_TEXT_W, src_y - 16 - (NP_MARGIN + NP_INSET));
 	lv_obj_set_pos(col, x, NP_MARGIN + NP_INSET);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(col, 10, 0);
+	lv_obj_set_style_pad_row(col, NP_ROW_GAP, 0);
 	lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-	l_title = text(col, &sprite_text_32, C_NP_TEXT, 3);
-	lv_obj_set_height(l_title, LV_SIZE_CONTENT); // up to three lines, and only as tall as it is
-	lv_obj_set_style_max_height(l_title, lv_font_get_line_height(&sprite_text_32) * 3 + 4, 0);
-	l_artist = text(col, &sprite_text_24, C_NP_TEXT, 2);
-	lv_obj_set_height(l_artist, LV_SIZE_CONTENT);
-	lv_obj_set_style_max_height(l_artist, lv_font_get_line_height(&sprite_text_24) * 2 + 2, 0);
-	l_album = text(col, &sprite_text_20, C_NP_DIM, 2);
-	lv_obj_set_height(l_album, LV_SIZE_CONTENT);
-	lv_obj_set_style_max_height(l_album, lv_font_get_line_height(&sprite_text_20) * 2 + 2, 0);
+	// each only as tall as it is, at the sizes np_fit chooses
+	l_title = text(col, &sprite_text_32, C_NP_TEXT, 1);
+	l_artist = text(col, &sprite_text_24, C_NP_TEXT, 1);
+	l_album = text(col, &sprite_text_20, C_NP_DIM, 1);
+	l_station = text(col, &sprite_text_20, C_NP_DIM, 1);
+	lv_obj_t *ls[] = { l_title, l_artist, l_album, l_station };
+	for (int i = 0; i < 4; i++) lv_obj_set_height(ls[i], LV_SIZE_CONTENT);
 
 	src_row = lv_obj_create(scr);
 	lv_obj_remove_style_all(src_row);
