@@ -14,6 +14,8 @@ After=network-online.target time-sync.target
 Type=oneshot
 # Not while interface.txt says ping=no (Settings > About on the screen): checked by the script as root, as the sandbox below hides /boot
 ExecCondition=+/opt/sprite/libexec/sprite-ping allowed
+# How many times the unit has started (the firmware's count, which only root can read): noted in /run/sprite-ping.boots for the ping, and the one as it goes down
+ExecStartPre=+/opt/sprite/libexec/sprite-ping boots
 ExecStart=/opt/sprite/libexec/sprite-ping
 RuntimeDirectory=sprite-ping
 RuntimeDirectoryPreserve=yes
