@@ -7647,11 +7647,15 @@ static lv_obj_t *ring_scr, *ring_label, *ring_snooze;
 static lv_timer_t *ring_timer;
 // The cards whose volume is the alarm's while it rings (al_ring_audio), and the control muting what plays (mute), and what each was
 #define RING_VOLS 3
-static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; bool mute; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set)
+static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; bool mute; int from, fade_from; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set. A mute's from: the level it fades back up to, as it sounds; fade_from: where its fade out began)
 static int ring_vols_n;
 static lv_timer_t *ring_vol_timer;     // waiting for the sound to start, to raise the volume in its silence
 static lv_timer_t *ring_hush_timer;    // ... and before that, the cards turned down, for what was playing to stop
 static bool ring_hushing;              // (meanwhile: the alarm's volume is 0)
+static bool ring_sound_on;             // the alarm's sound has started (its volume can go up)
+static lv_timer_t *ring_fade_timer;    // what plays fading out as it rings, or back in after
+static int ring_fade_dir;              // ... -1 out, 1 in (0: not fading)
+static uint32_t ring_fade_at;          // ... since
 static bool ring_decided;              // whether what plays is muted or stopped has been decided (it waits for of-audio's status, ringing as Sprite starts)
 static lv_timer_t *ring_restore_timer; // ... and after it's stopped, to put the volume back once it's quite gone
 static uint32_t ring_vol_wait;
@@ -8251,16 +8255,22 @@ static void build_alarm(lv_obj_t *scr) {
 // DAC's own control), and put back as the alarm's volume is, so it's heard again after. A
 // direct DAC with no control that silences it can't be muted, so what plays stops for good,
 // as for anything newer.
-// Before any of that, the cards are turned right down (muted, where they can be). Where the
-// alarm shares a card with what plays (the OpenFrame's own as the output), its sound starts
-// only once the mixer's last 0.4 s has played out, RING_MUTE_MS (or, stopping what plays,
-// RING_HUSH_MS, for Lyrion to pause its player and Shairport Sync's service to stop): else
-// that's heard for a moment at the alarm's volume. On a card of its own, it starts at once.
+// It fades out over RING_FADE_OUT_MS as the alarm starts, and back in over RING_FADE_IN_MS once
+// the alarm's volume has been put back. Where the alarm shares a card with what plays (the
+// OpenFrame's own as the output), its sound starts only once the fade's done and the mixer's
+// last 0.4 s has played out, RING_DRAIN_MS, with the card left as it is meanwhile: else what
+// plays would be heard for a moment at the alarm's volume. On a card of its own, it starts at
+// once. Stopping what plays instead, the cards are turned right down (muted, where they can
+// be) at once, and the alarm's sound waits RING_HUSH_MS, for Lyrion to pause its player and
+// Shairport Sync's service to stop.
 // Before of-audio had an alert device, it rang on the output, and the OpenFrame's own card
 // too while that's a DAC, and what played stopped.
 #define RING_RESTORE_MS 400
 #define RING_HUSH_MS 2000
-#define RING_MUTE_MS 600
+#define RING_FADE_OUT_MS 300
+#define RING_DRAIN_MS 450
+#define RING_FADE_IN_MS 1000
+#define RING_FADE_STEP_MS 20
 
 // of-audio's alert device is there (alarms on the OpenFrame's own card alone)
 static bool ring_alert(void) { return aud_known && aud_managed && aud_alert; }
@@ -8340,7 +8350,7 @@ static void ring_vols_restore(void) {
 // A volume the alarm set, never put back (Sprite stopped as it rang, or just after): back now
 static void ring_vols_leftover(void) {
 	static bool done;
-	if (done || !aud_known || ring_up || ring_restore_timer) return;
+	if (done || !aud_known || ring_up || ring_restore_timer || ring_fade_timer) return;
 	done = true;
 	FILE *f = fopen(state_path("alarm-volume"), "r");
 	if (!f) return;
@@ -8358,7 +8368,8 @@ static void ring_vols_leftover(void) {
 // The alarm's volume on the cards it rings on (again each second while it rings: what's
 // changed it, or a card that's come or gone, is put right)
 static void al_ring_audio(void) {
-	if (!ring_up || (ring_vol_timer && !ring_hushing)) return; // (not till its sound's started, unless it's turned down meanwhile: what plays was muted already, as it began)
+	if (!ring_up) return;
+	bool before = !ring_sound_on; // (its sound not started yet)
 	struct { const char *card, *ctl; bool mute; } want[RING_VOLS];
 	int nw = 0;
 	char own_ctl[64];
@@ -8387,17 +8398,21 @@ static void al_ring_audio(void) {
 		struct ring_vol *v = &ring_vols[ring_vols_n];
 		snprintf(v->card, sizeof v->card, "%s", want[k].card);
 		snprintf(v->ctl, sizeof v->ctl, "%s", want[k].ctl);
-		if (!ring_vol_from_file(v) && !audio_volume_save(v->card, v->ctl, &v->lvl)) continue;
+		bool kept = ring_vol_from_file(v);
+		if (!kept && !audio_volume_save(v->card, v->ctl, &v->lvl)) continue;
 		v->set = -1;
 		v->mute = want[k].mute;
+		v->from = kept ? 100 : audio_volume(v->card, v->ctl); // (as it was: from the file, Sprite started again as it rang, it's put back exactly at the end of the fade)
 		ring_vols_n++;
 		changed = true;
 	}
 	if (changed) ring_vols_write();
 	for (int i = 0; i < ring_vols_n; i++) {
 		const char *c = ring_vols[i].card, *ctl = ring_vols[i].ctl;
+		if (ring_vols[i].mute && ring_fade_dir) continue; // (fading: the fade sets it)
 		if (ring_vols[i].set >= 0 && audio_volume(c, ctl) == ring_vols[i].set) continue;
 		if (ring_hushing || ring_vols[i].mute) { audio_set_volume(c, ctl, 0); ring_vols[i].set = audio_volume(c, ctl); continue; } // (0 mutes, where the card can)
+		if (before) continue; // (the alarm's cards as they are till its sound starts: what plays fades out meanwhile)
 		audio_set_volume(c, ctl, ring_volume);
 		// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
 		for (int v = ring_volume + 1; audio_volume(c, ctl) <= 0 && v <= 100; v++) audio_set_volume(c, ctl, v);
@@ -8426,14 +8441,59 @@ static void ring_vol_wait_tick(lv_timer_t *t) {
 	if (!audio_alarm_started() && lv_tick_elaps(ring_vol_wait) < 1500) return;
 	lv_timer_delete(ring_vol_timer);
 	ring_vol_timer = NULL;
+	ring_sound_on = true;
 	al_ring_audio();
+}
+
+// What plays fading out as the alarm rings (-1), from where it is, or back in once it's over (1), to where it was
+static void ring_fade_tick(lv_timer_t *t) {
+	uint32_t ms = ring_fade_dir < 0 ? RING_FADE_OUT_MS : RING_FADE_IN_MS;
+	double f = lv_tick_elaps(ring_fade_at) / (double)ms;
+	if (f > 1) f = 1;
+	for (int i = 0; i < ring_vols_n; i++) {
+		struct ring_vol *v = &ring_vols[i];
+		if (!v->mute || !card_here(v->card)) continue;
+		audio_set_volume(v->card, v->ctl, (int)lrint(ring_fade_dir < 0 ? v->fade_from * (1 - f) : v->from * f));
+	}
+	if (f < 1) return;
+	lv_timer_delete(ring_fade_timer);
+	ring_fade_timer = NULL;
+	if (ring_fade_dir < 0) {
+		for (int i = 0; i < ring_vols_n; i++)
+			if (ring_vols[i].mute) ring_vols[i].set = audio_volume(ring_vols[i].card, ring_vols[i].ctl);
+	} else { // (put back exactly, the rest put back already)
+		for (int i = 0; i < ring_vols_n; i++)
+			if (ring_vols[i].mute && card_here(ring_vols[i].card)) audio_volume_restore(ring_vols[i].card, ring_vols[i].ctl, &ring_vols[i].lvl);
+		ring_vols_n = 0;
+		ring_vols_write();
+	}
+	ring_fade_dir = 0;
+}
+
+static void ring_fade(int dir) {
+	if (ring_fade_timer) lv_timer_delete(ring_fade_timer);
+	ring_fade_timer = NULL;
+	ring_fade_dir = dir;
+	if (!dir) return;
+	for (int i = 0; i < ring_vols_n; i++)
+		if (ring_vols[i].mute) ring_vols[i].fade_from = card_here(ring_vols[i].card) ? audio_volume(ring_vols[i].card, ring_vols[i].ctl) : 0;
+	ring_fade_at = lv_tick_get();
+	ring_fade_timer = lv_timer_create(ring_fade_tick, RING_FADE_STEP_MS, NULL);
 }
 
 static void ring_restore_tick(lv_timer_t *t) {
 	lv_timer_delete(ring_restore_timer);
 	ring_restore_timer = NULL;
-	ring_vols_restore();
 	nowplaying_alarm(false, false); // (what was muted is heard again, as its volume's put back: what stopped stays stopped)
+	// the alarm's volume put back now, and what was muted faded back in after
+	bool fade = false;
+	for (int i = 0; i < ring_vols_n; i++) {
+		if (!card_here(ring_vols[i].card)) continue;
+		if (ring_vols[i].mute) fade = true;
+		else audio_volume_restore(ring_vols[i].card, ring_vols[i].ctl, &ring_vols[i].lvl);
+	}
+	if (fade) ring_fade(1);
+	else ring_vols_restore();
 }
 
 static void ring_snooze_clicked(lv_event_t *e) {
@@ -8523,8 +8583,8 @@ void shell_alarm_ring(const struct alarm *a) {
 	lv_obj_move_foreground(ring_scr);
 	ring_up = true;
 	sprite_set_alarm(true);
-	// Its sound: the cards turned right down first, so whatever's playing is silenced at once, and
-	// muted (or told to stop). Once what's still in the mixer has played out (if it shares the
+	// Its sound: whatever's playing faded out (or, stopping it, the cards turned right down at once,
+	// and it told to stop). Once what's still in the mixer has played out (if it shares the
 	// alarm's card), the alarm's sound starts, and the cards' volume is the alarm's once it has
 	// (al_ring_audio). A volume still to be put back from one just before stays as it is: what's
 	// kept is what it was before that.
@@ -8537,14 +8597,19 @@ void shell_alarm_ring(const struct alarm *a) {
 		lv_timer_delete(ring_vol_timer);
 		ring_vol_timer = NULL;
 	}
-	ring_hushing = true;
-	al_ring_audio();
-	uint32_t wait = RING_HUSH_MS; // (where the sound goes not known yet, ringing as Sprite starts: decided once it is, and its sound waits meanwhile)
+	ring_sound_on = false; // (its volume up only once its sound's started, after what plays has gone)
+	uint32_t wait = RING_HUSH_MS; // (where the sound goes not known yet, ringing as Sprite starts: decided once it is, and its sound waits meanwhile, the cards right down)
 	ring_decided = false;
+	bool mutes = aud_known && ring_mutes();
+	ring_hushing = !mutes;
+	ring_fade(0); // (one fading back in after an alarm just before: from where it's got to)
+	if (mutes) ring_fade_dir = -1; // (what plays left to the fade: al_ring_audio keeps what it is first)
+	al_ring_audio();
+	if (mutes) ring_fade(-1);
 	if (aud_known) {
-		bool mutes = ring_mutes(), stopped = ring_decide();
+		bool stopped = ring_decide();
 		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin"); // (what plays, on the alarm's card)
-		wait = !shares ? 0 : mutes ? RING_MUTE_MS : stopped ? RING_HUSH_MS : 0;
+		wait = !shares ? 0 : mutes ? RING_FADE_OUT_MS + RING_DRAIN_MS : stopped ? RING_HUSH_MS : 0;
 	}
 	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }
 	else if (wait) ring_hush_timer = lv_timer_create(ring_hush_tick, wait, NULL);
@@ -8558,7 +8623,7 @@ static void alarms_go(lv_timer_t *t) { alarms_live = true; }
 
 void shell_alarm_quiet(void) {
 	audio_alarm_stop();
-	ring_hushing = false;
+	ring_hushing = ring_sound_on = false;
 	if (ring_hush_timer) {
 		lv_timer_delete(ring_hush_timer);
 		ring_hush_timer = NULL;
