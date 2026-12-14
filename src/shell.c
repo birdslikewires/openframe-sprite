@@ -4724,7 +4724,7 @@ static void aud_dac_show(void) {
 		if (now_bits) snprintf(now, sizeof now, STR_AUDIO_DAC_NOW, now_bits, r, way);
 		else snprintf(now, sizeof now, "%s, %s", r, way);
 	} else snprintf(now, sizeof now, STR_AUDIO_DAC_NOT_PLAYING);
-	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_PCM] = pcm, [DAC_DSD] = dsd, [DAC_STATUS] = now };
+	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.sync == 'a' ? STR_AUDIO_DAC_CLOCK_ASYNC : d.sync == 'd' ? STR_AUDIO_DAC_CLOCK_ADAPTIVE : d.sync == 's' ? STR_AUDIO_DAC_CLOCK_SYNC : "", [DAC_PCM] = pcm, [DAC_DSD] = dsd, [DAC_STATUS] = now };
 	lv_obj_t *last = NULL;
 	for (int i = 0; i < N_DAC_ROWS; i++) {
 		show_if(aud_dac_row[i], v[i][0]);

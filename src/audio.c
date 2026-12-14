@@ -477,7 +477,7 @@ bool audio_alarm_started(void) { return al_started; }
 /* ---- a USB DAC's connection, from what the kernel says of it in /proc ---- */
 //
 // Its name and how it's connected (/proc/asound/cards: "Audient iD4 at usb-..., high speed"),
-// what it takes (its stream0's playback formats: bits, rates, and whether it's asynchronous,
+// what it takes (its stream0's playback formats: bits, rates, and how it keeps time,
 // keeping the time itself), and, as it plays, at what (stream0 again: the format in use, by
 // its altset, and the momentary rate). Readable by anyone, so no helper's needed.
 // v into a list of n, kept in order and without repeats, up to max (false: it was full)
@@ -580,7 +580,8 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 			if (altset >= 0 && altset < 16) alt_bits[altset] = kind == 'p' ? alt.bits : 0;
 		}
 		else if ((v = strstr(line, "Channels: ")) && atoi(v + 10) > d->channels) d->channels = atoi(v + 10);
-		else if (strstr(line, "Endpoint:") && strstr(line, "(ASYNC)")) d->async = true;
+		else if (strstr(line, "Endpoint:") && !strstr(line, "Sync") && !d->sync) // (its first playback endpoint's)
+			d->sync = strstr(line, "(ASYNC)") ? 'a' : strstr(line, "(ADAPTIVE)") ? 'd' : strstr(line, "(SYNC)") ? 's' : 0;
 		else if ((v = strstr(line, "Bits: "))) {
 			int b = atoi(v + 6);
 			if (kind != 'p' || b <= 0) continue; // (DSD's bits aren't PCM's)

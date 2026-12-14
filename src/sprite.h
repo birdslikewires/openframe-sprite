@@ -349,7 +349,7 @@ struct audio_dac {
 	} pcm[8];
 	int n_pcm;
 	int dsd[8], n_dsd;           // native DSD it takes (not DSD over PCM, which looks like PCM), as DSD64's 64, lowest first
-	bool async;                  // it keeps the time itself (an asynchronous USB endpoint)
+	char sync;                   // how its playback keeps time (its USB endpoint): 'a' asynchronous (it keeps the time itself), 'd' adaptive (it follows the data), 's' synchronous (it follows USB's frames), 0 not said
 	bool running;                // playing now, with
 	int run_bits, run_rate;      // the format in use and the momentary rate
 	bool hw_known;               // the kernel has hw_params in /proc (6.18.65 on): then, as it plays,

@@ -232,8 +232,10 @@ audio.dac.row.clock = Clock
 audio.dac.row.pcm = PCM
 audio.dac.row.dsd = DSD
 audio.dac.row.status = Status
-# Clock, for a DAC that sets it (asynchronous; the row's left out for one that doesn't)
+# Clock, as the DAC keeps time: it sets the pace itself (asynchronous), follows the data as it comes (adaptive), or follows USB's own timing (synchronous). The row's left out for a DAC that doesn't say
 audio.dac.clock_async = Set by the DAC (asynchronous)
+audio.dac.clock_adaptive = Follows the OpenFrame (adaptive)
+audio.dac.clock_sync = Follows USB (synchronous)
 # PCM: the bit depths, then the rates it takes, on one line when they fit (otherwise the bit depths, then the rates by family, a line each)
 audio.dac.pcm = %s, %s
 # The bit depths it takes. %s is the list, such as "16 or 24"
