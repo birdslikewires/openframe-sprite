@@ -4543,8 +4543,10 @@ static bool aud_rate48, aud_rate_known; // the mixer at 48 kHz (of-audio's mixer
 static lv_obj_t *aud_src; // what AirPlay's sending, under the outputs, while it plays
 static lv_obj_t *aud_list, *aud_vol_head, *aud_now, *aud_slider_row, *aud_slider, *aud_direct_row, *aud_note;
 static lv_obj_t *aud_rate_row, *aud_rate_note;
-static lv_obj_t *aud_dac_head, *aud_dac_label; // a USB DAC's section: its name; how it's connected,
 static lv_obj_t *aud_alarms_row, *aud_alarms_note;
+enum { DAC_CONN, DAC_CLOCK, DAC_TAKES, DAC_PLAYING, N_DAC_ROWS };
+static lv_obj_t *aud_dac_card, *aud_dac_row[N_DAC_ROWS], *aud_dac_val[N_DAC_ROWS];
+static lv_obj_t *aud_dac_head; // a USB DAC's section: its name, then a table as About's (aud_dac_card): how it's connected,
                                                // what it takes, what it's playing
 
 // The OpenFrame's own card by what it is to an owner; a DAC by the full name it gives (its
@@ -4573,12 +4575,60 @@ static void rate_text(int r, char *o, size_t n) {
 
 // The DAC in use: how it's connected, what it takes, and what it's playing now, as the kernel
 // has it (audio.c), every second while the tab's in view.
+// A table as About's: rows in a card, each an icon, its name and what it is
+#define TABLE_ROW_H 40
+static lv_obj_t *table_card(lv_obj_t *parent) {
+	lv_obj_t *card = lv_obj_create(parent);
+	lv_obj_remove_style_all(card);
+	lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(card, 12, 0);
+	lv_obj_set_style_pad_hor(card, 16, 0);
+	lv_obj_set_style_pad_ver(card, 4, 0);
+	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+	lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+	return card;
+}
+static lv_obj_t *table_row(lv_obj_t *card, const char *icon, const char *name, lv_obj_t **val) {
+	lv_obj_t *r = lv_obj_create(card);
+	lv_obj_remove_style_all(r);
+	lv_obj_set_size(r, LV_PCT(100), TABLE_ROW_H);
+	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(r, 12, 0);
+	// a hairline under each but the last showing (set as they're shown: aud_dac_show, about_show)
+	lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+	lv_obj_set_style_border_width(r, 1, 0);
+	lv_obj_set_style_border_color(r, lv_color_hex(C_BG), 0);
+	lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_t *ic = lv_label_create(r);
+	lv_label_set_text(ic, icon);
+	lv_obj_set_style_text_font(ic, &sprite_ui_24, 0);
+	lv_obj_set_style_text_color(ic, lv_color_hex(C_ACCENT), 0);
+	lv_obj_set_width(ic, 24);
+	lv_obj_t *nm = lv_label_create(r);
+	lv_label_set_text(nm, name);
+	lv_obj_set_style_text_font(nm, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(nm, lv_color_hex(C_DIM), 0);
+	lv_obj_set_width(nm, 112);
+	lv_obj_t *v = *val = lv_label_create(r);
+	lv_label_set_text(v, "");
+	lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_font(v, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_color(v, lv_color_hex(C_TEXT), 0);
+	lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_obj_set_flex_grow(v, 1);
+	lv_obj_set_height(v, lv_font_get_line_height(&lv_font_montserrat_16));
+	return r;
+}
+
 static void aud_dac_show(void) {
-	if (!aud_dac_label) return;
+	if (!aud_dac_card) return;
 	struct audio_dac d;
 	bool shown = !strcmp(aud_kind, "usb") && audio_dac_info(aud_out, &d);
 	show_if(aud_dac_head, shown);
-	show_if(aud_dac_label, shown);
+	show_if(aud_dac_card, shown);
 	if (!shown) return;
 	char head[96];
 	snprintf(head, sizeof head, "%s", d.name);
@@ -4587,7 +4637,7 @@ static void aud_dac_show(void) {
 	const char *sp = !strcmp(d.speed, "high speed") ? STR_AUDIO_DAC_USB2
 		       : !strcmp(d.speed, "full speed") ? STR_AUDIO_DAC_USB1
 		       : !strcmp(d.speed, "super speed") ? STR_AUDIO_DAC_USB3 : d.speed;
-	char lo[16], hi[16], bits[24], now[80], t[360];
+	char lo[16], hi[16], bits[24], now[80], rates[40], takes[96];
 	rate_text(d.rate_min, lo, sizeof lo);
 	rate_text(d.rate_max, hi, sizeof hi);
 	if (d.bits_min == d.bits_max) snprintf(bits, sizeof bits, "%d-bit", d.bits_max);
@@ -4605,10 +4655,19 @@ static void aud_dac_show(void) {
 	// "44.1 to 96 kHz": the unit once
 	char *k = strstr(lo, " kHz");
 	if (k && d.rate_max != d.rate_min) *k = 0;
-	snprintf(t, sizeof t, STR_AUDIO_DAC_LINES, sp,
-		 d.async ? STR_AUDIO_DAC_ASYNC : "", bits, lo,
-		 d.rate_max != d.rate_min ? STR_AUDIO_DAC_TO : "", d.rate_max != d.rate_min ? hi : "", now);
-	set_text(aud_dac_label, t);
+	if (d.rate_max != d.rate_min) snprintf(rates, sizeof rates, STR_AUDIO_DAC_RANGE, lo, hi);
+	else snprintf(rates, sizeof rates, "%s", lo);
+	snprintf(takes, sizeof takes, STR_AUDIO_DAC_TAKES, bits, rates);
+	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_TAKES] = takes, [DAC_PLAYING] = now };
+	lv_obj_t *last = NULL;
+	for (int i = 0; i < N_DAC_ROWS; i++) {
+		show_if(aud_dac_row[i], v[i][0]);
+		if (!v[i][0]) continue;
+		set_text(aud_dac_val[i], v[i]);
+		lv_obj_set_style_border_width(aud_dac_row[i], 1, 0);
+		last = aud_dac_row[i];
+	}
+	if (last) lv_obj_set_style_border_width(last, 0, 0);
 }
 
 // While AirPlay plays: what it's sending, and the rate it's played at (the mixer's, mixed), whichever the output
@@ -6170,7 +6229,6 @@ static void saver_build(lv_obj_t *parent) {
 
 /* ---- About's details: in groups, each a heading and a card with a row each, an icon, its name, and what it is ---- */
 
-#define ABOUT_ROW_H 40
 
 // The groups, in order, and their rows, in order (ending -1): the unit itself, what it runs
 // (from the top down), its connections, and how often and how long it's run.
@@ -6421,47 +6479,10 @@ static void about_build(lv_obj_t *parent) {
 	};
 	for (int g = 0; g < N_ABOUT_GROUPS; g++) {
 		about_head[g] = section(parent, about_groups[g].head);
-		lv_obj_t *card = about_card[g] = lv_obj_create(parent);
-		lv_obj_remove_style_all(card);
-		lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-		lv_obj_set_style_bg_color(card, lv_color_hex(C_CARD), 0);
-		lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-		lv_obj_set_style_radius(card, 12, 0);
-		lv_obj_set_style_pad_hor(card, 16, 0);
-		lv_obj_set_style_pad_ver(card, 4, 0);
-		lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-		lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_t *card = about_card[g] = table_card(parent);
 		for (const int *ip = about_groups[g].rows; *ip >= 0; ip++) {
 			int i = *ip;
-			lv_obj_t *r = about_row[i] = lv_obj_create(card);
-			lv_obj_remove_style_all(r);
-			lv_obj_set_size(r, LV_PCT(100), ABOUT_ROW_H);
-			lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-			lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-			lv_obj_set_style_pad_column(r, 12, 0);
-			// a hairline under each but the last showing (about_show)
-			lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
-			lv_obj_set_style_border_width(r, 1, 0);
-			lv_obj_set_style_border_color(r, lv_color_hex(C_BG), 0);
-			lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-			lv_obj_t *ic = lv_label_create(r);
-			lv_label_set_text(ic, rows[i].icon);
-			lv_obj_set_style_text_font(ic, &sprite_ui_24, 0);
-			lv_obj_set_style_text_color(ic, lv_color_hex(C_ACCENT), 0);
-			lv_obj_set_width(ic, 24);
-			lv_obj_t *nm = lv_label_create(r);
-			lv_label_set_text(nm, rows[i].name);
-			lv_obj_set_style_text_font(nm, &lv_font_montserrat_16, 0);
-			lv_obj_set_style_text_color(nm, lv_color_hex(C_DIM), 0);
-			lv_obj_set_width(nm, 112);
-			lv_obj_t *v = about_val[i] = lv_label_create(r);
-			lv_label_set_text(v, "");
-			lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
-			lv_obj_set_style_text_font(v, &lv_font_montserrat_16, 0);
-			lv_obj_set_style_text_color(v, lv_color_hex(C_TEXT), 0);
-			lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
-			lv_obj_set_flex_grow(v, 1);
-			lv_obj_set_height(v, lv_font_get_line_height(&lv_font_montserrat_16));
+			about_row[i] = table_row(card, rows[i].icon, rows[i].name, &about_val[i]);
 		}
 	}
 	lv_obj_add_flag(about_row[AB_SYSTEM], LV_OBJ_FLAG_CLICKABLE); // (the taps above)
@@ -6661,13 +6682,12 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_add_flag(aud_src, LV_OBJ_FLAG_HIDDEN);
 	aud_dac_head = section(pa_, "");
 	lv_obj_add_flag(aud_dac_head, LV_OBJ_FLAG_HIDDEN);
-	aud_dac_label = lv_label_create(pa_);
-	lv_label_set_text(aud_dac_label, "");
-	lv_obj_set_width(aud_dac_label, LV_PCT(100));
-	lv_obj_set_style_text_font(aud_dac_label, &lv_font_montserrat_16, 0);
-	lv_obj_set_style_text_color(aud_dac_label, lv_color_hex(C_DIM), 0);
-	lv_obj_set_style_text_line_space(aud_dac_label, 2, 0);
-	lv_obj_add_flag(aud_dac_label, LV_OBJ_FLAG_HIDDEN);
+	aud_dac_card = table_card(pa_);
+	aud_dac_row[DAC_CONN] = table_row(aud_dac_card, UI_ICON_USB, STR_AUDIO_DAC_ROW_CONNECTION, &aud_dac_val[DAC_CONN]);
+	aud_dac_row[DAC_CLOCK] = table_row(aud_dac_card, UI_ICON_CLOCK, STR_AUDIO_DAC_ROW_CLOCK, &aud_dac_val[DAC_CLOCK]);
+	aud_dac_row[DAC_TAKES] = table_row(aud_dac_card, UI_ICON_AUDIO_WAVEFORM, STR_AUDIO_DAC_ROW_TAKES, &aud_dac_val[DAC_TAKES]);
+	aud_dac_row[DAC_PLAYING] = table_row(aud_dac_card, UI_ICON_PLAY, STR_AUDIO_DAC_ROW_PLAYING, &aud_dac_val[DAC_PLAYING]);
+	lv_obj_add_flag(aud_dac_card, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_create(aud_dac_tick, 1000, NULL);
 	lv_timer_create(vol_watch, VOL_WATCH_MS, NULL);
 	// on: the audio straight to the DAC as it is (of-audio direct=yes), the OpenFrame's volume
@@ -6739,7 +6759,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_move_to_index(aud_rate_row, -1);
 	lv_obj_move_to_index(aud_rate_note, -1);
 	lv_obj_move_to_index(aud_dac_head, -1);
-	lv_obj_move_to_index(aud_dac_label, -1);
+	lv_obj_move_to_index(aud_dac_card, -1);
 	lv_obj_set_style_margin_top(aud_direct_row, HEADING_SPACE / 2, 0);
 	lv_obj_set_style_margin_top(aud_rate_row, HEADING_SPACE / 2, 0);
 	lv_obj_set_style_margin_top(aud_alarms_row, HEADING_SPACE / 2, 0);

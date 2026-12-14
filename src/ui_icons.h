@@ -27,3 +27,6 @@
 #define UI_ICON_RADIO "\xee\x85\x82"
 #define UI_ICON_BOOM_BOX "\xee\x93\xae"
 #define UI_ICON_LIST_MUSIC "\xee\x8b\xa0"
+#define UI_ICON_USB "\xee\x8d\x96"
+#define UI_ICON_AUDIO_WAVEFORM "\xee\x95\x9b"
+#define UI_ICON_PLAY "\xee\x84\xbc"
