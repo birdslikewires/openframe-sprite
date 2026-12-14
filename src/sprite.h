@@ -339,6 +339,8 @@ void audio_test_seen(void);    // a "couldn't" has been said
 struct audio_dac {
 	char name[80], speed[24];    // "Audient iD4", "high speed"
 	int bits_min, bits_max, rate_min, rate_max, channels;
+	int rates[16], n_rates, bits[8], n_bits; // every rate and bit depth it takes, lowest first
+	bool rates_continuous;       // any rate from rate_min to rate_max (rates then has the ends)
 	bool async;                  // it keeps the time itself (an asynchronous USB endpoint)
 	bool running;                // playing now, with
 	int run_bits, run_rate;      // the format in use and the momentary rate

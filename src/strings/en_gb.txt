@@ -211,7 +211,7 @@ audio.note.direct_off = Turn on to send audio to the DAC directly. Volume must b
 # The switch, for a USB DAC: alarms ring through it as well as the OpenFrame's own speaker
 audio.alarms = Alarms through this DAC
 # Under that switch, off and on
-audio.alarms.note_off = Alarms ring on the OpenFrame's own speaker. Turn this on for an OpenFrame without a speaker, or to hear alarms through your amplifier too.
+audio.alarms.note_off = Alarms always ring on the OpenFrame's own speaker. Turn this on to also play alarms through the DAC.
 audio.alarms.note_on = Alarms ring through the DAC and the OpenFrame's own speaker.
 audio.alarms.note_on_direct = Alarms ring through the DAC and the OpenFrame's own speaker. With Direct to DAC on, whatever's playing stops for an alarm.
 # The switch
@@ -229,17 +229,22 @@ audio.dac.usb3 = USB 3 (5 Gbit/s)
 # A DAC's section, in a table as About's: each row's name
 audio.dac.row.connection = Connection
 audio.dac.row.clock = Clock
-audio.dac.row.takes = Takes
-audio.dac.row.playing = Playing
+audio.dac.row.res = Res
+audio.dac.row.status = Status
 # Clock, for a DAC that sets it (asynchronous; the row's left out for one that doesn't)
 audio.dac.clock_async = Set by the DAC (asynchronous)
-# Takes: the bits, then the rates (one, or a range)
-audio.dac.takes = %s, %s
-# The rates it takes, lowest to highest (the unit after the highest alone)
+# Res: the bit depths, then the rates it takes; and the same over two lines, when that's too long for one
+audio.dac.res = %s, %s
+audio.dac.res_lines = %s\n%s
+# The bit depths it takes. %s is the list, such as "16 or 24"
+audio.dac.bits = %s-bit
+# The rates it takes. %s is the list, such as "44.1, 48, 88.2 or 96"
+audio.dac.rates = %s kHz
+# A DAC that takes any rate between two, lowest to highest (the unit after the highest alone)
 audio.dac.range = %s to %s
-# What it takes. %d and %d are the bits
-audio.dac.bits_either = %d or %d-bit
-# Playing, with the bits. %d is the bits, then the rate, then how
+# The last two of a list, such as "88.2 or 96" (those before have commas)
+audio.dac.or = %s or %s
+# Status while it plays, with the bits. %d is the bits, then the rate, then how
 audio.dac.now = %d-bit at %s, %s
 # How it plays: direct, or mixed
 audio.dac.direct = direct, unchanged

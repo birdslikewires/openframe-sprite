@@ -4544,7 +4544,7 @@ static lv_obj_t *aud_src; // what AirPlay's sending, under the outputs, while it
 static lv_obj_t *aud_list, *aud_vol_head, *aud_now, *aud_slider_row, *aud_slider, *aud_direct_row, *aud_note;
 static lv_obj_t *aud_rate_row, *aud_rate_note;
 static lv_obj_t *aud_alarms_row, *aud_alarms_note;
-enum { DAC_CONN, DAC_CLOCK, DAC_TAKES, DAC_PLAYING, N_DAC_ROWS };
+enum { DAC_CONN, DAC_CLOCK, DAC_RES, DAC_STATUS, N_DAC_ROWS };
 static lv_obj_t *aud_dac_card, *aud_dac_row[N_DAC_ROWS], *aud_dac_val[N_DAC_ROWS];
 static lv_obj_t *aud_dac_head; // a USB DAC's section: its name, then a table as About's (aud_dac_card): how it's connected,
                                                // what it takes, what it's playing
@@ -4575,6 +4575,26 @@ static void rate_text(int r, char *o, size_t n) {
 
 // The DAC in use: how it's connected, what it takes, and what it's playing now, as the kernel
 // has it (audio.c), every second while the tab's in view.
+// A rate as a number of kHz, without the unit: "44.1", "48"
+static void khz_num(int r, char *o, size_t n) {
+	r = (r + 50) / 100 * 100;
+	if (r % 1000) snprintf(o, n, "%.1f", r / 1000.0);
+	else snprintf(o, n, "%d", r / 1000);
+}
+
+// A list in words: "a", "a or b", "a, b or c"
+static void or_list(char items[][12], int count, char *o, size_t n) {
+	char head[160] = "";
+	o[0] = 0;
+	if (count <= 0) return;
+	for (int i = 0; i < count - 1; i++) {
+		size_t l = strlen(head);
+		snprintf(head + l, sizeof head - l, "%s%s", i ? ", " : "", items[i]);
+	}
+	if (count == 1) snprintf(o, n, "%s", items[0]);
+	else snprintf(o, n, STR_AUDIO_DAC_OR, head, items[count - 1]);
+}
+
 // A table as About's: rows in a card, each an icon, its name and what it is
 #define TABLE_ROW_H 40
 static lv_obj_t *table_card(lv_obj_t *parent) {
@@ -4637,11 +4657,29 @@ static void aud_dac_show(void) {
 	const char *sp = !strcmp(d.speed, "high speed") ? STR_AUDIO_DAC_USB2
 		       : !strcmp(d.speed, "full speed") ? STR_AUDIO_DAC_USB1
 		       : !strcmp(d.speed, "super speed") ? STR_AUDIO_DAC_USB3 : d.speed;
-	char lo[16], hi[16], bits[24], now[80], rates[40], takes[96];
-	rate_text(d.rate_min, lo, sizeof lo);
-	rate_text(d.rate_max, hi, sizeof hi);
-	if (d.bits_min == d.bits_max) snprintf(bits, sizeof bits, "%d-bit", d.bits_max);
-	else snprintf(bits, sizeof bits, STR_AUDIO_DAC_BITS_EITHER, d.bits_min, d.bits_max);
+	// Res: every bit depth and rate it takes (not a range: one may take 96 kHz but not 88.2)
+	char items[16][12], list[160], bits[96] = "", rates[192] = "", res[300], now[80];
+	for (int i = 0; i < d.n_bits; i++) snprintf(items[i], sizeof items[i], "%d", d.bits[i]);
+	or_list(items, d.n_bits, list, sizeof list);
+	if (d.n_bits) snprintf(bits, sizeof bits, STR_AUDIO_DAC_BITS, list);
+	if (d.rates_continuous && d.rate_max > d.rate_min) {
+		char lo[12], hi[16];
+		khz_num(d.rate_min, lo, sizeof lo);
+		rate_text(d.rate_max, hi, sizeof hi);
+		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RANGE, lo, hi);
+	} else if (d.n_rates) {
+		for (int i = 0; i < d.n_rates; i++) khz_num(d.rates[i], items[i], sizeof items[i]);
+		or_list(items, d.n_rates, list, sizeof list);
+		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
+	}
+	if (bits[0] && rates[0]) {
+		// on one line if it fits, otherwise the rates on a line of their own
+		snprintf(res, sizeof res, STR_AUDIO_DAC_RES, bits, rates);
+		lv_obj_update_layout(aud_dac_card);
+		int32_t room = lv_obj_get_content_width(aud_dac_val[DAC_RES]);
+		if (room > 0 && lv_text_get_width(res, (uint32_t)strlen(res), &lv_font_montserrat_16, 0) > room)
+			snprintf(res, sizeof res, STR_AUDIO_DAC_RES_LINES, bits, rates);
+	} else snprintf(res, sizeof res, "%s%s", bits, rates);
 	// what it's playing: as it was opened (hw_params), or on an older kernel, as stream0 has it
 	bool playing = d.hw_known ? d.hw_rate > 0 : d.running && d.run_rate > 0;
 	int now_bits = d.hw_known ? d.hw_bits : d.run_bits, now_rate = d.hw_known ? d.hw_rate : d.run_rate;
@@ -4652,13 +4690,7 @@ static void aud_dac_show(void) {
 		if (now_bits) snprintf(now, sizeof now, STR_AUDIO_DAC_NOW, now_bits, r, way);
 		else snprintf(now, sizeof now, "%s, %s", r, way);
 	} else snprintf(now, sizeof now, STR_AUDIO_DAC_NOT_PLAYING);
-	// "44.1 to 96 kHz": the unit once
-	char *k = strstr(lo, " kHz");
-	if (k && d.rate_max != d.rate_min) *k = 0;
-	if (d.rate_max != d.rate_min) snprintf(rates, sizeof rates, STR_AUDIO_DAC_RANGE, lo, hi);
-	else snprintf(rates, sizeof rates, "%s", lo);
-	snprintf(takes, sizeof takes, STR_AUDIO_DAC_TAKES, bits, rates);
-	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_TAKES] = takes, [DAC_PLAYING] = now };
+	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_RES] = res, [DAC_STATUS] = now };
 	lv_obj_t *last = NULL;
 	for (int i = 0; i < N_DAC_ROWS; i++) {
 		show_if(aud_dac_row[i], v[i][0]);
@@ -6683,10 +6715,17 @@ static void build_settings(lv_obj_t *scr) {
 	aud_dac_head = section(pa_, "");
 	lv_obj_add_flag(aud_dac_head, LV_OBJ_FLAG_HIDDEN);
 	aud_dac_card = table_card(pa_);
-	aud_dac_row[DAC_CONN] = table_row(aud_dac_card, UI_ICON_USB, STR_AUDIO_DAC_ROW_CONNECTION, &aud_dac_val[DAC_CONN]);
-	aud_dac_row[DAC_CLOCK] = table_row(aud_dac_card, UI_ICON_CLOCK, STR_AUDIO_DAC_ROW_CLOCK, &aud_dac_val[DAC_CLOCK]);
-	aud_dac_row[DAC_TAKES] = table_row(aud_dac_card, UI_ICON_AUDIO_WAVEFORM, STR_AUDIO_DAC_ROW_TAKES, &aud_dac_val[DAC_TAKES]);
-	aud_dac_row[DAC_PLAYING] = table_row(aud_dac_card, UI_ICON_PLAY, STR_AUDIO_DAC_ROW_PLAYING, &aud_dac_val[DAC_PLAYING]);
+	aud_dac_row[DAC_CONN] = table_row(aud_dac_card, UI_ICON_CABLE, STR_AUDIO_DAC_ROW_CONNECTION, &aud_dac_val[DAC_CONN]);
+	aud_dac_row[DAC_CLOCK] = table_row(aud_dac_card, UI_ICON_METRONOME, STR_AUDIO_DAC_ROW_CLOCK, &aud_dac_val[DAC_CLOCK]);
+	aud_dac_row[DAC_RES] = table_row(aud_dac_card, UI_ICON_AUDIO_WAVEFORM, STR_AUDIO_DAC_ROW_RES, &aud_dac_val[DAC_RES]);
+	aud_dac_row[DAC_STATUS] = table_row(aud_dac_card, UI_ICON_PLAY, STR_AUDIO_DAC_ROW_STATUS, &aud_dac_val[DAC_STATUS]);
+	// Res can be two lines (aud_dac_show): the row as tall as it needs, and never less than the others
+	lv_obj_set_height(aud_dac_row[DAC_RES], LV_SIZE_CONTENT);
+	lv_obj_set_style_min_height(aud_dac_row[DAC_RES], TABLE_ROW_H, 0);
+	lv_obj_set_style_pad_ver(aud_dac_row[DAC_RES], 9, 0);
+	lv_label_set_long_mode(aud_dac_val[DAC_RES], LV_LABEL_LONG_WRAP);
+	lv_obj_set_height(aud_dac_val[DAC_RES], LV_SIZE_CONTENT);
+	lv_obj_set_style_text_line_space(aud_dac_val[DAC_RES], 4, 0);
 	lv_obj_add_flag(aud_dac_card, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_create(aud_dac_tick, 1000, NULL);
 	lv_timer_create(vol_watch, VOL_WATCH_MS, NULL);

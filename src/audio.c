@@ -480,6 +480,16 @@ bool audio_alarm_started(void) { return al_started; }
 // what it takes (its stream0's playback formats: bits, rates, and whether it's asynchronous,
 // keeping the time itself), and, as it plays, at what (stream0 again: the format in use, by
 // its altset, and the momentary rate). Readable by anyone, so no helper's needed.
+// v into a list of n, kept in order and without repeats, up to max
+static void list_add(int *list, int *n, int max, int v) {
+	int i = 0;
+	while (i < *n && list[i] < v) i++;
+	if ((i < *n && list[i] == v) || *n >= max) return;
+	memmove(list + i + 1, list + i, (size_t)(*n - i) * sizeof *list);
+	list[i] = v;
+	(*n)++;
+}
+
 bool audio_dac_info(const char *card, struct audio_dac *d) {
 	memset(d, 0, sizeof *d);
 	char line[256], want[40], path[96];
@@ -525,13 +535,16 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 			if (altset >= 0 && altset < 16) alt_bits[altset] = b;
 			if (b > d->bits_max) d->bits_max = b;
 			if (!d->bits_min || b < d->bits_min) d->bits_min = b;
+			if (b > 0) list_add(d->bits, &d->n_bits, 8, b);
 		} else if ((v = strstr(line, "Rates: "))) {
+			if (strstr(v, "continuous")) d->rates_continuous = true;
 			for (char *p = v + 7; *p;) {
 				if (*p >= '0' && *p <= '9') {
 					int r = (int)strtol(p, &p, 10);
 					if (r >= 8000) {
 						if (r < d->rate_min) d->rate_min = r;
 						if (r > d->rate_max) d->rate_max = r;
+						list_add(d->rates, &d->n_rates, 16, r);
 					}
 				} else p++;
 			}
