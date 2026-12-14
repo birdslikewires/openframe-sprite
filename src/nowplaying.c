@@ -23,14 +23,24 @@
 // for Now Playing to show, over everything till a touch, as the bar's note does ("sprt" show,
 // in its session, while it's the app showing or opening: Radio, opening with its first station,
 // so a unit that opens it at startup comes up playing). Now Playing only shows things: an app's
-// own screen has its controls. But Sprite tells it two things, to the address its srce came
-// from, as "sprt" paus and "sprt" play: AirPlay has started, so stop for now; and AirPlay's over
-// (its session ended, 10 s after it stopped), so carry on. It's told nothing more meanwhile, and
-// what it sends is left aside, unless it starts again by itself (a station chosen in it, while
-// AirPlay plays: a finger on the app wins). Started with nobody's finger on it (Radio's first
-// station as it opens, or the station it was playing as it's reopened for a change of sound
-// output), it says "sprt" asrc in place of srce: while AirPlay plays, that's told paus at once,
-// and play as AirPlay ends. An app that ends (or crashes) ends its session, said or not.
+// own screen has its controls. An app that ends (or crashes) ends its session, said or not.
+// ("sprt" asrc, which an app once said in place of srce when it started by itself, counts as srce.)
+//
+// A service plays the same way (Squeezelite, telling us what Lyrion's playing on it), with two
+// items more, for a player that isn't on the screen and carries on while Sprite is started again
+// (an update): "sprt" time, how far into the track it is and how long the track is, in seconds
+// ("12.5 241.3"; a duration of 0 for none), as it starts, pauses, carries on or jumps; and "sprt"
+// beat in place of the heartbeat, its id, which a Sprite that doesn't know its session (started
+// again since) answers with "sprt" anew: it says everything again, from srce. An empty ssnc PICT
+// takes away the artwork (a track without any).
+//
+// One thing plays at a time, and the newest wins, with nothing carrying on after it: someone's
+// there to listen, and can start again whatever they like. An app or service that starts while
+// another plays takes over, and the other's told "sprt" stop, to the address its srce came from,
+// and what it still sends is left aside till it starts again itself. AirPlay starting does the
+// same to an app that plays. An app starting while AirPlay plays ends AirPlay's session: the
+// helper starts Shairport Sync's service again (its sender sees the speaker go). An alarm ringing
+// stops whatever plays, in the same way.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,18 +97,44 @@ static struct {
 	bool heartbeat;         // shairport-sync sends one while playing (phbt: its progress_interval), so silence means it's gone
 	char app[64];           // the app playing it (its id), or "" for AirPlay
 	char app_name[64];      // ... and its name, as its tile has it
-	const char *app_glyph;  // ... its glyph, if it's a radio or a boom box (Now Playing has those, and AirPlay's, at its size), else ""
+	const char *app_glyph;  // ... its glyph, if it's a radio, a boom box or a music list (Now Playing has those, and AirPlay's, at its size), else ""
 	char station[128];      // where the app's playing from (sprt name)
 } np;
 
-// The app that last said it was playing, and where it's told things: held, while AirPlay plays in its place
+// The app that last said it was playing, and where it's told things
 static struct {
-	bool set, held;
+	bool set;
 	bool gone;              // (not set: the app at addr has gone, and anything still on its way from there is dropped)
 	struct sockaddr_in addr;
 	char id[64];            // which app it is (its session ends if it does: nowplaying_app_gone)
 } np_src;
 static const struct sockaddr_in *np_from; // where the item being read came from (NULL: put together from chunks)
+
+// Apps told to stop as another took over: what they still send is left aside, till they start again themselves
+#define NP_OLD 4
+static struct sockaddr_in np_old[NP_OLD];
+static int np_old_n;
+
+static bool same_addr(const struct sockaddr_in *a, const struct sockaddr_in *b) {
+	return a->sin_port == b->sin_port && a->sin_addr.s_addr == b->sin_addr.s_addr;
+}
+
+static int np_old_find(const struct sockaddr_in *a) {
+	for (int i = 0; i < np_old_n; i++) if (same_addr(&np_old[i], a)) return i;
+	return -1;
+}
+
+static void np_old_add(const struct sockaddr_in *a) {
+	if (np_old_find(a) >= 0) return;
+	if (np_old_n == NP_OLD) memmove(np_old, np_old + 1, sizeof np_old[0] * --np_old_n); // (the oldest forgotten)
+	np_old[np_old_n++] = *a;
+}
+
+static void np_old_remove(const struct sockaddr_in *a) {
+	int i = np_old_find(a);
+	if (i < 0) return;
+	memmove(np_old + i, np_old + i + 1, sizeof np_old[0] * (--np_old_n - i));
+}
 
 #define NP_PAUSED_MS 1500
 static bool np_log; // SPRITE_NP_LOG=1: each item that arrives, in the journal
@@ -606,13 +642,51 @@ static void session_resume(void) {
 	shell_nowplaying_changed();
 }
 
-// Tells the app that's playing something (sprt paus, or play)
-static void tell_app(const char *what) {
+// Tells an app something (sprt stop or anew), at the address it sends from
+static void tell_at(const struct sockaddr_in *to, const char *what) {
 	uint8_t m[8];
 	memcpy(m, "sprt", 4);
 	memcpy(m + 4, what, 4);
-	if (np_log) fprintf(stderr, "sprite: now playing: telling the app %.4s\n", what);
-	sendto(np_fd, m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&np_src.addr, sizeof np_src.addr);
+	if (np_log) fprintf(stderr, "sprite: now playing: telling an app %.4s\n", what);
+	sendto(np_fd, m, sizeof m, MSG_DONTWAIT, (const struct sockaddr *)to, sizeof *to);
+}
+
+// ... the app that's playing something
+static void tell_app(const char *what) { tell_at(&np_src.addr, what); }
+
+// The app that last played, told to stop: something newer's playing. What it still sends is left aside, till it starts again itself
+static void app_stop(const char *why) {
+	if (!np_src.set || np_src.gone) return;
+	if (np_log) fprintf(stderr, "sprite: now playing: %s told to stop: %s\n", np_src.id, why);
+	tell_app("stop");
+	np_old_add(&np_src.addr);
+	np_src.set = false;
+}
+
+static void airplay_dropped(char *reply, void *ctx) {
+	(void)ctx;
+	const char *st = helper_reply_status(reply);
+	if (strcmp(st, "ok")) fprintf(stderr, "sprite: now playing: AirPlay's session couldn't be ended: %s\n", st);
+}
+
+// AirPlay's session ended, something newer playing: Shairport Sync started again, by the helper (its sender sees the speaker go, and stops). Only while AirPlay's session is going
+#define AIRPLAY_SERVICE "shairport-sync"
+static void airplay_drop(const char *why) {
+	if (!np.active || np.app[0]) return;
+	if (np_log) fprintf(stderr, "sprite: now playing: AirPlay's session ended: %s\n", why);
+	helper_request("service-restart " AIRPLAY_SERVICE "\n", airplay_dropped, NULL);
+}
+
+// A service's heartbeat (sprt beat, its id): its session kept going, or, one we don't know (Sprite started again since, or the session ended for want of a word), asked to say it all again. Not while another session's going: one told to stop has stopped beating.
+static void app_beat(bool from) {
+	if (from && np.app[0] && !strcmp(np.app, np_src.id)) {
+		np.heartbeat = true;
+		np.heard = lv_tick_get();
+		return;
+	}
+	if (np.active || !np_from || np_old_find(np_from) >= 0) return;
+	if (np_log) fprintf(stderr, "sprite: now playing: a heartbeat from an app we don't know: asked to say it again\n");
+	tell_at(np_from, "anew");
 }
 
 // An app's own items: which it is (its session starts), where it's playing from, and live
@@ -627,23 +701,19 @@ static void app_item(uint32_t code, const uint8_t *d, size_t n) {
 		}
 		if (!a || !np_from) return; // (only an app that's installed: its name is what shows. And said in one datagram, so it's known where it's from)
 		// where it's told things from now on (its items are known by that address)
-		bool same = np_src.set && np_src.addr.sin_port == np_from->sin_port && np_src.addr.sin_addr.s_addr == np_from->sin_addr.s_addr;
-		if (!same) np_src.held = false;
+		bool same = np_src.set && same_addr(&np_src.addr, np_from);
+		// the newest wins: another app that had it is told to stop, and AirPlay's session ends
+		if (!same) app_stop(a->id);
+		airplay_drop(a->id);
+		np_old_remove(np_from); // (started again itself: heard again)
 		np_src.addr = *np_from;
 		np_src.set = true;
 		np_src.gone = false;
 		snprintf(np_src.id, sizeof np_src.id, "%s", a->id);
-		// started by itself (Radio's station as it opens, or as it's reopened), while AirPlay plays: it waits, as one stopped for AirPlay does, and carries on as AirPlay ends
-		if (code == code4("asrc") && np.active && !np.app[0] && np.playing) {
-			if (np_log) fprintf(stderr, "sprite: now playing: %s started by itself while AirPlay plays: held\n", a->id);
-			np_src.held = true;
-			tell_app("paus");
-			return;
-		}
-		if (np.active) clear_all(); // (AirPlay's, or another app's, gives way: whatever was shown goes)
+		if (np.active) clear_all(); // (whatever was shown goes)
 		snprintf(np.app, sizeof np.app, "%s", a->id);
 		snprintf(np.app_name, sizeof np.app_name, "%s", a->name);
-		np.app_glyph = !strcmp(a->icon, "boom-box") ? UI_ICON_BOOM_BOX : !strncmp(a->icon, "radio", 5) ? UI_ICON_RADIO : "";
+		np.app_glyph = !strcmp(a->icon, "boom-box") ? UI_ICON_BOOM_BOX : !strncmp(a->icon, "radio", 5) ? UI_ICON_RADIO : !strcmp(a->icon, "list-music") ? UI_ICON_LIST_MUSIC : "";
 		np.active = true;
 		set_playing(true);
 		np.heartbeat = true; // (an app beats every few seconds while it plays: gone quiet for 30 s, its session's over)
@@ -653,6 +723,15 @@ static void app_item(uint32_t code, const uint8_t *d, size_t n) {
 		set_str(np.station, sizeof np.station, d, n);
 	} else if (code == code4("live")) {
 		np.live = true;
+	} else if (code == code4("time") && n < 64) {
+		// how far in, and how long (a service's, for a track it doesn't hear itself): a duration of 0 for none
+		char t[64];
+		double el, dur;
+		memcpy(t, d, n);
+		t[n] = 0;
+		if (sscanf(t, "%lf %lf", &el, &dur) != 2 || !isfinite(el) || !isfinite(dur)) return;
+		np.duration = dur > 0 && dur < 86400 ? dur : 0;
+		progress_at(el, np.duration);
 	} else if (code == code4("show")) {
 		// only from the app that's showing, or opening to the front (from its tile, or at startup): not one playing behind Settings, reopened there for a change of sound output
 		struct sprite_app *f = sprite_foreground(), *h = sprite_held_for(), *a = NULL;
@@ -709,7 +788,8 @@ static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 			set_str(np.sender, sizeof np.sender, d, n);
 			sender_keep();
 		} else if (code == code4("PICT")) {
-			set_art(d, n);
+			if (n) set_art(d, n);
+			else drop_art(); // (none, for this track)
 		} else if (code == code4("prgr") && n < 64) {
 			// RTP frames, at 44.1 kHz: start/now/end (AirPlay 1's progress; AirPlay 2's comes in its messages)
 			char s[64];
@@ -746,30 +826,20 @@ static void item(uint32_t type, uint32_t code, const uint8_t *d, size_t n) {
 
 // An item, from an app (from) or not (AirPlay): the hand-over between them, then the item
 static void deliver(uint32_t type, uint32_t code, const uint8_t *d, size_t n, bool from) {
+	if (type == code4("sprt") && code == code4("beat")) { app_beat(from); return; }
 	bool srce = type == code4("sprt") && (code == code4("srce") || code == code4("asrc"));
 	if (type == code4("sprt") && !from && !srce) return; // (an app's items only from where its srce came from)
-	if (from && np_src.held && type == code4("sprt") && code == code4("asrc")) return; // (by itself again, AirPlay still playing: still held. AirPlay's end tells it to carry on)
-	if (from && np_src.held) {
-		if (!srce) return; // (stopped for AirPlay: anything still on its way)
-		np_src.held = false; // started again by itself, while AirPlay plays: its choice wins
-	}
 	// an app's items count only in its own session, which its srce starts (else a heartbeat would pick up AirPlay's, kept)
 	if (from && !srce && !np.app[0]) return;
 	if (!from && np.app[0] && !srce) {
 		bool begins = type == code4("ssnc") && (code == code4("abeg") || code == code4("pbeg"));
-		if (begins && np_src.set && !np_src.held) {
-			// AirPlay starts while an app plays: the app stops for it, and what it showed goes
-			tell_app("paus");
-			np_src.held = true;
+		if (begins) {
+			// AirPlay starts while an app plays: the newest wins, so the app's told to stop, and what it showed goes
+			app_stop("AirPlay");
 			clear_all();
 		} else if (!(type == code4("ssnc") && (code == code4("snam") || code == code4("disc") || code == code4("sdsc") || code == code4("odsc")))) {
-			return; // (AirPlay's own session, going on while the app's shows (a finger on the app won): not shown over it. Who's connected, and how, still kept)
+			return; // (AirPlay's, ending as an app took over: not shown over it. Who's connected, and how, still kept)
 		}
-	} else if (!from && np_src.held && type == code4("ssnc") && code == code4("aend")) {
-		item(type, code, d, n);
-		np_src.held = false;
-		tell_app("play"); // (it says it's playing again itself: a session of its own)
-		return;
 	}
 	item(type, code, d, n);
 }
@@ -788,9 +858,10 @@ static int np_readable(int fd, uint32_t mask, void *data) {
 		bool from = np_src.set && there;
 		// from an app that's gone (a crash, its last items behind it): not AirPlay's, so dropped. Unless it's an app starting again from there
 		if (np_src.gone && there && !(type == code4("sprt") && (code == code4("srce") || code == code4("asrc")))) continue;
+		// from an app told to stop as another took over (its end, its last picture): left aside, not taken as AirPlay's. Unless it's starting again
+		if (sl == sizeof sa && np_old_find(&sa) >= 0 && !(type == code4("sprt") && (code == code4("srce") || code == code4("asrc")))) continue;
 		if (type == code4("ssnc") && code == code4("chnk")) {
 			if (r < 24) continue;
-			if (from && np_src.held) continue; // (stopped for AirPlay, its picture still on its way: not mixed into AirPlay's own)
 			uint32_t ix = be32(pkt + 8), count = be32(pkt + 12), ct = be32(pkt + 16), cc = be32(pkt + 20);
 			size_t len = r - 24;
 			if (ix == 0) { chunk_len = 0; chunk_count = count; chunk_type = ct; chunk_code = cc; chunk_next = 0; chunk_ok = true; }
@@ -970,6 +1041,7 @@ static void np_build(void) {
 	lv_obj_set_style_text_color(l_from, lv_color_hex(C_NP_DIM), 0);
 	lv_label_set_long_mode(l_from, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(l_from, NP_TEXT_W - 24);
+	lv_obj_set_height(l_from, lv_font_get_line_height(&sprite_text_14)); // (one line, ending in ...: without a height of its own it wraps, and the row cuts the second line in half, as a long station name from Lyrion did)
 	lv_label_set_text(l_from, "");
 
 	bar = lv_bar_create(scr);
@@ -1111,11 +1183,6 @@ static void np_watch(lv_timer_t *t) {
 	if (np.playing ? !(np.heartbeat && quiet > 30000) : quiet <= 60000) return;
 	if (np_log) fprintf(stderr, "sprite: now playing: nothing for %u s: the session's over\n", quiet / 1000);
 	clear_all();
-	// (AirPlay's, gone without a word, with an app waiting for it to finish: it carries on)
-	if (np_src.held) {
-		np_src.held = false;
-		tell_app("play");
-	}
 	np_refresh();
 	shell_nowplaying_changed();
 }
@@ -1179,28 +1246,19 @@ void nowplaying_asleep(bool asleep) {
 	}
 }
 
-// An alarm's ringing (on), or has stopped: an app that's playing is told to stop for it, as
-// for AirPlay, and to carry on after, if it hasn't been started again meanwhile (by a finger)
-// or gone. AirPlay itself can't be told: in the mixer, the alarm rings over it.
-static bool alarm_held;
+// An alarm's ringing: whatever plays stops for good, as for anything newer (an app told to stop, AirPlay's session ended), and nothing carries on after it
 void nowplaying_alarm(bool on) {
-	if (on) {
-		if (alarm_held || !np_src.set || np_src.held || !np.app[0] || !np.playing || strcmp(np.app, np_src.id)) return;
-		if (np_log) fprintf(stderr, "sprite: now playing: an alarm: %s told to stop for it\n", np_src.id);
-		tell_app("paus");
-		alarm_held = true;
-		return;
-	}
-	if (!alarm_held) return;
-	alarm_held = false;
-	if (!np_src.set || np_src.held) return;
-	if (np_log) fprintf(stderr, "sprite: now playing: the alarm's over: %s told to carry on\n", np_src.id);
-	tell_app("play");
+	if (!on || !np.active) return;
+	if (np.app[0]) app_stop("an alarm");
+	else airplay_drop("an alarm");
+	clear_all();
+	np_refresh();
+	shell_nowplaying_changed();
 }
 
-// An app's gone (closed, or crashed): its session with it, said or not, and nothing's held for it
+// An app's gone (closed, or crashed): its session with it, said or not
 void nowplaying_app_gone(const char *id) {
-	if (np_src.set && !strcmp(np_src.id, id)) { np_src.set = np_src.held = false; np_src.gone = true; }
+	if (np_src.set && !strcmp(np_src.id, id)) { np_src.set = false; np_src.gone = true; }
 	if (!np.app[0] || strcmp(np.app, id)) return;
 	if (np_log) fprintf(stderr, "sprite: now playing: %s has gone: its session's over\n", id);
 	clear_all();

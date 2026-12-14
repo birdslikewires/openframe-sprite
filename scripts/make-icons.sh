@@ -5,13 +5,16 @@
 # below), at 24 px (and src/ui_icons_16.c, at 16 px); and puts Lucide's licence in src/icons-lucide-LICENSE.
 # Run it after changing the list; its output is committed, so building sprite needs neither
 # the font nor FreeType. It needs curl, python3, openssl, a C compiler and FreeType
-# (pkg-config freetype2): scripts/icon-font.c renders the glyphs.
+# (pkg-config freetype2): scripts/icon-font.c renders the glyphs. Run it in Debian trixie, as
+# the files were made there: another FreeType (Homebrew's) draws every glyph a little
+# differently, and every file changes. In a container from here:
+#   docker run --rm -v "$PWD":/w -w /w debian:trixie sh -c 'apt-get update && apt-get install -y curl python3 openssl gcc libc6-dev pkg-config libfreetype-dev && bash scripts/make-icons.sh'
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 LUCIDE=1.72.0
 BRAND_BIG=48 # px: a brand's mark on the home screen's 88 px tiles (src/brand/README.md)
-UI_ICONS="volume-2 sun wifi refresh-cw info power monitor-off server microchip cpu memory-stick hard-drive network tv-minimal rectangle-horizontal pointer clock rotate-cw layout-grid package terminal clapperboard flask-conical airplay radio boom-box" # Settings' tabs, then About's details, then Now Playing's sources
+UI_ICONS="volume-2 sun wifi refresh-cw info power monitor-off server microchip cpu memory-stick hard-drive network tv-minimal rectangle-horizontal pointer clock rotate-cw layout-grid package terminal clapperboard flask-conical airplay radio boom-box list-music" # Settings' tabs, then About's details, then Now Playing's sources
 # npm's published integrity for that version (npm view lucide-static@1.72.0 dist.integrity)
 LUCIDE_INTEGRITY=sha512-QhdZ60O7Zcs/e8gw40uMfEn055xZTHBZoNi0xb+/1R2dTd0v4FXS46VL6rKSwC+V92tLBiqsAbCcijy7Wy4j4w==
 

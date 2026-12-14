@@ -8370,7 +8370,7 @@ static void ring_restore_tick(lv_timer_t *t) {
 	lv_timer_delete(ring_restore_timer);
 	ring_restore_timer = NULL;
 	ring_vols_restore();
-	nowplaying_alarm(false); // (what was playing goes on, at its own volume)
+	nowplaying_alarm(false); // (nothing carries on: what was playing stopped as it rang)
 }
 
 static void ring_snooze_clicked(lv_event_t *e) {

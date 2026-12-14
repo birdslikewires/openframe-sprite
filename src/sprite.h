@@ -250,7 +250,7 @@ void nowplaying_asleep(bool asleep);          // the screen's off: nothing to dr
 void nowplaying_open(void);                   // from the bar's note: over everything, till a touch
 void nowplaying_close(void);                  // a touch: it goes (and the screensaver with it)
 void nowplaying_app_gone(const char *id);     // apps.c: an app's ended, its session (if it had one) with it
-void nowplaying_alarm(bool on);               // an alarm rings (an app playing stops for it), or it's over (and it carries on)
+void nowplaying_alarm(bool on);               // an alarm rings (whatever plays stops, for good), or it's over (nothing carries on)
 void shell_nowplaying_show(void);             // shell.c: Now Playing opened, as the bar's note opens it (what's open over the bar put away first)
 bool nowplaying_format(char *o, size_t n, int mixed, void (*rate)(int, char *, size_t)); // what AirPlay's sending, and the rate it's played at (mixed: the mixer's; 0: direct) (Settings, Audio)
 void shell_nowplaying_changed(void);          // shell.c: the bar's note shows while something's playing

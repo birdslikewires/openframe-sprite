@@ -43,6 +43,7 @@
 ##    shop-remove <id>      remove app <id>, what only it needed, and what it kept, the same way
 ##    service-status        each service installed (an app with kind=service), a line each: <id> <state> <on|off> <MB>, its unit's ActiveState (inactive if it has none), whether it's switched on, and the memory it's using (its own, not the files it has cached); after each, a line for each of its options, opt <id> <name> <value>, as services.txt has it (empty for its default), or as the service keeps it itself; then "ok"
 ##    service-set <id> on|off switch a service on (started now, and at each boot) or off (stopped, and left stopped), in settings/services.txt (<id>=on|off)
+##    service-restart <id>  start a service that's running again, which ends what it's playing (Now Playing's: AirPlay, when something else starts playing); one that isn't running is left
 ##    services-boot         start every service switched on (sprite-services.service, at boot)
 ##    smbios                what OpenBeak's firmware notes in its SMBIOS OEM strings (type 11), which only root can read, as key=value lines, then "ok": boots (how many times the OpenFrame has started, BootCount), panel (the screen's maker, Panel) and touch (the touch panel, Touch), each only if the firmware has it
 ##    music-status          the music services can read (openframe-scripts' music-mount status): a line for each USB drive and network share under /media/music, and each share that isn't mounted and why, tab-separated; then "ok". Never a password.
@@ -974,6 +975,16 @@ case "$CMD" in
 		;;
 	service-status)
 		service_status
+		answer ok
+		;;
+	service-restart)
+		# stopped first, as soon as can be: what it's playing is heard over the newer thing till then. Its transient unit's file says it's running, with no systemctl to wait for (only one of ours can be named: the id's checked, and the unit's sprite-service-)
+		ID="$ARG"
+		[[ "$ID" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$ ]] || answer "error: bad service id"
+		[ -e "/run/systemd/transient/sprite-service-$ID.service" ] || answer ok
+		systemctl stop "sprite-service-$ID.service" 2>/dev/null
+		services_list | grep -qFx -- "$ID" || answer "error: no service $ID"
+		service_start "$ID" || answer "error: $ID didn't start"
 		answer ok
 		;;
 	service-set)
