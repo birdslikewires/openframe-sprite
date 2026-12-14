@@ -788,7 +788,9 @@ fw_check() {
 	rm -f "$FWCHECK"
 	fw_put "key=$(fw_key)" "result=$RESULT" "firmware=$FW" "model=$MODEL" "dump=$DUMP" "${KEEP[@]}"
 }
-# An interface's hardware MAC, as sprite-ping sends it
+# An interface's hardware MAC, as sprite-ping sends it: Wi-Fi's permanent address if it has
+# been given another, Ethernet's as it's set (its 'permanent' one, on stock firmware, is
+# whatever its chip's registers held at power-on, and openbeak.net matches it to the pings)
 fw_mac() {
 	local perm
 	[ -e "/sys/class/net/$1/address" ] || return 0
@@ -1366,7 +1368,7 @@ case "$CMD" in
 			-H 'Content-Type: application/octet-stream' --data-binary "@$DUMP" \
 			--url-query "v=1" \
 			--url-query "wifi=$(fw_mac wlan0)" \
-			--url-query "eth=$(fw_mac eth0)" \
+			--url-query "eth=$(cat /sys/class/net/eth0/address 2>/dev/null)" \
 			--url-query "model=${MODEL:+OpenFrame $MODEL}" \
 			--url-query "md5=$(md5sum "$DUMP" | cut -d' ' -f1)" \
 			--url-query "sprite=$(dpkg-query -W -f='${Version}' openframe-sprite 2>/dev/null)" \
