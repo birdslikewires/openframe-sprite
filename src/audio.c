@@ -480,19 +480,29 @@ bool audio_alarm_started(void) { return al_started; }
 // what it takes (its stream0's playback formats: bits, rates, and whether it's asynchronous,
 // keeping the time itself), and, as it plays, at what (stream0 again: the format in use, by
 // its altset, and the momentary rate). Readable by anyone, so no helper's needed.
-// v into a list of n, kept in order and without repeats, up to max
-static void list_add(int *list, int *n, int max, int v) {
+// v into a list of n, kept in order and without repeats, up to max (false: it was full)
+static bool list_add(int *list, int *n, int max, int v) {
 	int i = 0;
 	while (i < *n && list[i] < v) i++;
-	if ((i < *n && list[i] == v) || *n >= max) return;
+	if (i < *n && list[i] == v) return true;
+	if (*n >= max) return false;
 	memmove(list + i + 1, list + i, (size_t)(*n - i) * sizeof *list);
 	list[i] = v;
 	(*n)++;
+	return true;
+}
+
+// An altset's format, from its Format: line: 'p' PCM (S16_LE, S24_3LE, S32_LE, U8, FLOAT_LE), 'd' native DSD, with its bits per sample in *dsd_bits; 0 anything else
+static char stream_kind(const char *fmt, int *dsd_bits) {
+	if (!strncmp(fmt, "DSD_U", 5)) { *dsd_bits = atoi(fmt + 5); return *dsd_bits > 0 ? 'd' : 0; }
+	if ((fmt[0] == 'S' || fmt[0] == 'U') && fmt[1] >= '0' && fmt[1] <= '9') return 'p';
+	if (!strncmp(fmt, "FLOAT", 5)) return 'p';
+	return 0;
 }
 
 bool audio_dac_info(const char *card, struct audio_dac *d) {
 	memset(d, 0, sizeof *d);
-	char line[256], want[40], path[96];
+	char line[1024], want[40], path[96]; // (a Rates line can be long: a DAC listing every rate to 768 kHz)
 	snprintf(want, sizeof want, "[%s", card);
 	FILE *f = fopen("/proc/asound/cards", "r");
 	if (!f) return false;
@@ -516,7 +526,8 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 	snprintf(path, sizeof path, "/proc/asound/card%d/stream0", n);
 	if (!(f = fopen(path, "r"))) return false;
 	// the playback altsets (their format's bits) and the running one
-	int altset = -1, alt_bits[16] = { 0 }, run_alt = -1;
+	int altset = -1, alt_bits[16] = { 0 }, run_alt = -1, dsd_bits = 0;
+	char kind = 0; // the altset's format (stream_kind)
 	bool playback = false;
 	d->rate_min = 1 << 30;
 	while (fgets(line, sizeof line, f)) {
@@ -527,16 +538,31 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 		if (strstr(line, "Status: Running")) d->running = true;
 		else if ((v = strstr(line, "Altset = "))) run_alt = atoi(v + 9);
 		else if ((v = strstr(line, "Momentary freq = "))) d->run_rate = atoi(v + 17);
-		else if ((v = strstr(line, "Altset "))) altset = atoi(v + 7);
+		else if ((v = strstr(line, "Altset "))) { altset = atoi(v + 7); kind = 0; }
+		else if ((v = strstr(line, "Format: "))) {
+			char fmt[32] = "";
+			sscanf(v + 8, "%31s", fmt);
+			kind = stream_kind(fmt, &dsd_bits);
+		}
 		else if ((v = strstr(line, "Channels: ")) && atoi(v + 10) > d->channels) d->channels = atoi(v + 10);
 		else if (strstr(line, "Endpoint:") && strstr(line, "(ASYNC)")) d->async = true;
 		else if ((v = strstr(line, "Bits: "))) {
 			int b = atoi(v + 6);
-			if (altset >= 0 && altset < 16) alt_bits[altset] = b;
+			if (altset >= 0 && altset < 16) alt_bits[altset] = kind == 'p' ? b : 0;
+			if (kind != 'p') continue; // (DSD's bits aren't PCM's)
 			if (b > d->bits_max) d->bits_max = b;
 			if (!d->bits_min || b < d->bits_min) d->bits_min = b;
 			if (b > 0) list_add(d->bits, &d->n_bits, 8, b);
-		} else if ((v = strstr(line, "Rates: "))) {
+		} else if ((v = strstr(line, "Rates: ")) && kind == 'd') {
+			// native DSD: its rate in samples of dsd_bits bits, so DSD64 (2.8224 MHz) is 88200 at DSD_U32
+			for (char *p = v + 7; *p;) {
+				if (*p >= '0' && *p <= '9') {
+					long r = strtol(p, &p, 10);
+					long m = r * dsd_bits / 44100;
+					if (m >= 32 && r * dsd_bits % 44100 == 0) list_add(d->dsd, &d->n_dsd, 8, (int)m);
+				} else p++;
+			}
+		} else if ((v = strstr(line, "Rates: ")) && kind == 'p') {
 			if (strstr(v, "continuous")) d->rates_continuous = true;
 			for (char *p = v + 7; *p;) {
 				if (*p >= '0' && *p <= '9') {
@@ -544,7 +570,7 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 					if (r >= 8000) {
 						if (r < d->rate_min) d->rate_min = r;
 						if (r > d->rate_max) d->rate_max = r;
-						list_add(d->rates, &d->n_rates, 16, r);
+						if (!list_add(d->rates, &d->n_rates, 32, r)) d->rates_more = true;
 					}
 				} else p++;
 			}
@@ -570,6 +596,7 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 		fclose(f);
 		if (!rate || !fmt[0]) continue;
 		d->hw_rate = rate;
+		if (!strncmp(fmt, "DSD_U", 5)) { d->hw_dsd = (int)((long)rate * atoi(fmt + 5) / 44100); continue; }
 		d->hw_bits = !strncmp(fmt, "S16", 3) || !strncmp(fmt, "U16", 3) ? 16
 			   : !strncmp(fmt, "S24", 3) || !strncmp(fmt, "U24", 3) ? 24
 			   : !strncmp(fmt, "S32", 3) || !strncmp(fmt, "U32", 3) ? (d->run_bits ? d->run_bits : 32)

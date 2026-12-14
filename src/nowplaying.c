@@ -664,9 +664,10 @@ static void session_resume(void) {
 	shell_nowplaying_changed();
 }
 
-// Tells an app something (sprt stop or anew), at the address it sends from
+// Tells an app something (sprt stop or anew), at the address it sends from. Before stop, pause: an app from before Sprite said stop (the Radio, till 26.12) knows only pause and play, and, never told to play again, stays paused; one that knows stop pays pause no heed.
 static void tell_at(const struct sockaddr_in *to, const char *what) {
 	uint8_t m[8];
+	if (!strcmp(what, "stop")) tell_at(to, "paus");
 	memcpy(m, "sprt", 4);
 	memcpy(m + 4, what, 4);
 	if (np_log) fprintf(stderr, "sprite: now playing: telling an app %.4s\n", what);

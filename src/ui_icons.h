@@ -30,4 +30,5 @@
 #define UI_ICON_CABLE "\xee\x93\xa3"
 #define UI_ICON_METRONOME "\xee\x9a\xbc"
 #define UI_ICON_AUDIO_WAVEFORM "\xee\x95\x9b"
+#define UI_ICON_DISC_3 "\xee\x92\x94"
 #define UI_ICON_PLAY "\xee\x84\xbc"

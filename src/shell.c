@@ -117,6 +117,8 @@ static void ring_vols_leftover(void);
 static bool ring_alert(void);
 static bool ring_decide(void);
 static const char *ring_extra_dev(void);
+static void ring_status_came(void);
+static bool ring_busy(void);
 static void al_bell_update(void);
 static void al_bell_place(void);
 static void alarms_page_open(void);
@@ -4544,7 +4546,7 @@ static lv_obj_t *aud_src; // what AirPlay's sending, under the outputs, while it
 static lv_obj_t *aud_list, *aud_vol_head, *aud_now, *aud_slider_row, *aud_slider, *aud_direct_row, *aud_note;
 static lv_obj_t *aud_rate_row, *aud_rate_note;
 static lv_obj_t *aud_alarms_row, *aud_alarms_note;
-enum { DAC_CONN, DAC_CLOCK, DAC_RES, DAC_STATUS, N_DAC_ROWS };
+enum { DAC_CONN, DAC_CLOCK, DAC_PCM, DAC_DSD, DAC_STATUS, N_DAC_ROWS };
 static lv_obj_t *aud_dac_card, *aud_dac_row[N_DAC_ROWS], *aud_dac_val[N_DAC_ROWS];
 static lv_obj_t *aud_dac_head; // a USB DAC's section: its name, then a table as About's (aud_dac_card): how it's connected,
                                                // what it takes, what it's playing
@@ -4573,18 +4575,17 @@ static void rate_text(int r, char *o, size_t n) {
 	else snprintf(o, n, STR_AUDIO_RATE_KHZ, r / 1000);
 }
 
-// The DAC in use: how it's connected, what it takes, and what it's playing now, as the kernel
-// has it (audio.c), every second while the tab's in view.
-// A rate as a number of kHz, without the unit: "44.1", "48"
+// A rate as a number of kHz, exactly, without the unit: "44.1", "48", "11.025"
 static void khz_num(int r, char *o, size_t n) {
-	r = (r + 50) / 100 * 100;
-	if (r % 1000) snprintf(o, n, "%.1f", r / 1000.0);
-	else snprintf(o, n, "%d", r / 1000);
+	snprintf(o, n, "%.3f", r / 1000.0);
+	char *e = o + strlen(o);
+	while (e > o && e[-1] == '0') *--e = 0;
+	if (e > o && e[-1] == '.') e[-1] = 0;
 }
 
 // A list in words: "a", "a or b", "a, b or c"
 static void or_list(char items[][12], int count, char *o, size_t n) {
-	char head[160] = "";
+	char head[400] = "";
 	o[0] = 0;
 	if (count <= 0) return;
 	for (int i = 0; i < count - 1; i++) {
@@ -4643,6 +4644,8 @@ static lv_obj_t *table_row(lv_obj_t *card, const char *icon, const char *name, l
 	return r;
 }
 
+// The DAC in use: how it's connected, what it takes, and what it's playing now, as the kernel
+// has it (audio.c), every second while the tab's in view.
 static void aud_dac_show(void) {
 	if (!aud_dac_card) return;
 	struct audio_dac d;
@@ -4657,40 +4660,55 @@ static void aud_dac_show(void) {
 	const char *sp = !strcmp(d.speed, "high speed") ? STR_AUDIO_DAC_USB2
 		       : !strcmp(d.speed, "full speed") ? STR_AUDIO_DAC_USB1
 		       : !strcmp(d.speed, "super speed") ? STR_AUDIO_DAC_USB3 : d.speed;
-	// Res: every bit depth and rate it takes (not a range: one may take 96 kHz but not 88.2)
-	char items[16][12], list[160], bits[96] = "", rates[192] = "", res[300], now[80];
+	// PCM: every bit depth and rate it takes (not a range: one may take 96 kHz but not 88.2)
+	char items[32][12], list[400], bits[420] = "", rates[420] = "", pcm[1300], dsd[420] = "", now[80];
 	for (int i = 0; i < d.n_bits; i++) snprintf(items[i], sizeof items[i], "%d", d.bits[i]);
 	or_list(items, d.n_bits, list, sizeof list);
 	if (d.n_bits) snprintf(bits, sizeof bits, STR_AUDIO_DAC_BITS, list);
-	if (d.rates_continuous && d.rate_max > d.rate_min) {
-		char lo[12], hi[16];
+	bool range = (d.rates_continuous || d.rates_more) && d.rate_max > d.rate_min;
+	if (range) {
+		char lo[12], hi[12];
 		khz_num(d.rate_min, lo, sizeof lo);
-		rate_text(d.rate_max, hi, sizeof hi);
-		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RANGE, lo, hi);
+		khz_num(d.rate_max, hi, sizeof hi);
+		snprintf(list, sizeof list, STR_AUDIO_DAC_RANGE, lo, hi);
+		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
 	} else if (d.n_rates) {
 		for (int i = 0; i < d.n_rates; i++) khz_num(d.rates[i], items[i], sizeof items[i]);
 		or_list(items, d.n_rates, list, sizeof list);
 		snprintf(rates, sizeof rates, STR_AUDIO_DAC_RATES, list);
 	}
-	if (bits[0] && rates[0]) {
-		// on one line if it fits, otherwise the rates on a line of their own
-		snprintf(res, sizeof res, STR_AUDIO_DAC_RES, bits, rates);
-		lv_obj_update_layout(aud_dac_card);
-		int32_t room = lv_obj_get_content_width(aud_dac_val[DAC_RES]);
-		if (room > 0 && lv_text_get_width(res, (uint32_t)strlen(res), &lv_font_montserrat_16, 0) > room)
-			snprintf(res, sizeof res, STR_AUDIO_DAC_RES_LINES, bits, rates);
-	} else snprintf(res, sizeof res, "%s%s", bits, rates);
+	snprintf(pcm, sizeof pcm, bits[0] && rates[0] ? STR_AUDIO_DAC_PCM : "%s%s", bits, rates);
+	// Too long for one line: the bit depths, then the rates a line for each family (44.1 kHz's multiples, and the rest: 48 kHz's), as hi-res DACs are told of
+	lv_obj_update_layout(aud_dac_card);
+	int32_t room = lv_obj_get_content_width(aud_dac_val[DAC_PCM]);
+	if (!range && d.n_rates > 1 && room > 0 && lv_text_get_width(pcm, (uint32_t)strlen(pcm), &lv_font_montserrat_16, 0) > room) {
+		size_t l = (size_t)snprintf(pcm, sizeof pcm, "%s", bits);
+		for (int fam = 0; fam < 2; fam++) {
+			int n = 0;
+			for (int i = 0; i < d.n_rates; i++)
+				if ((d.rates[i] % 11025 == 0) == (fam == 0)) khz_num(d.rates[i], items[n++], sizeof items[n - 1]);
+			if (!n) continue;
+			or_list(items, n, list, sizeof list);
+			char line[420];
+			snprintf(line, sizeof line, STR_AUDIO_DAC_RATES, list);
+			if (l < sizeof pcm) l += (size_t)snprintf(pcm + l, sizeof pcm - l, "%s%s", l ? "\n" : "", line);
+		}
+	}
+	// DSD, native: DSD64, DSD128...
+	for (int i = 0; i < d.n_dsd; i++) snprintf(items[i], sizeof items[i], STR_AUDIO_DAC_DSD, d.dsd[i]);
+	or_list(items, d.n_dsd, dsd, sizeof dsd);
 	// what it's playing: as it was opened (hw_params), or on an older kernel, as stream0 has it
 	bool playing = d.hw_known ? d.hw_rate > 0 : d.running && d.run_rate > 0;
 	int now_bits = d.hw_known ? d.hw_bits : d.run_bits, now_rate = d.hw_known ? d.hw_rate : d.run_rate;
 	const char *way = aud_direct ? STR_AUDIO_DAC_DIRECT : STR_AUDIO_DAC_MIXED;
-	if (playing) {
+	if (playing && d.hw_dsd) snprintf(now, sizeof now, STR_AUDIO_DAC_NOW_DSD, d.hw_dsd, way);
+	else if (playing) {
 		char r[16];
 		rate_text(now_rate, r, sizeof r);
 		if (now_bits) snprintf(now, sizeof now, STR_AUDIO_DAC_NOW, now_bits, r, way);
 		else snprintf(now, sizeof now, "%s, %s", r, way);
 	} else snprintf(now, sizeof now, STR_AUDIO_DAC_NOT_PLAYING);
-	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_RES] = res, [DAC_STATUS] = now };
+	const char *v[N_DAC_ROWS] = { [DAC_CONN] = sp, [DAC_CLOCK] = d.async ? STR_AUDIO_DAC_CLOCK_ASYNC : "", [DAC_PCM] = pcm, [DAC_DSD] = dsd, [DAC_STATUS] = now };
 	lv_obj_t *last = NULL;
 	for (int i = 0; i < N_DAC_ROWS; i++) {
 		show_if(aud_dac_row[i], v[i][0]);
@@ -4771,7 +4789,7 @@ static void aud_show(void) {
 	set_text(aud_note, note);
 	show_if(aud_note, note[0]);
 	// Alarms through this DAC: only where of-audio has it
-	bool alarms = aud_managed && usb && aud_alarms_known;
+	bool alarms = aud_managed && usb && aud_alarms_known && aud_alert; // (no card of its own, no alert device: alarms on the DAC whatever it says)
 	show_if(aud_alarms_row, alarms);
 	show_if(aud_alarms_note, alarms);
 	lv_obj_t *as = lv_obj_get_child(aud_alarms_row, 1);
@@ -4846,7 +4864,7 @@ static void aud_status_done(char *reply, void *data) {
 	// before this was known; or the output's changed), and, without of-audio's alert device, its
 	// bell on the OpenFrame's own card too while the output's a DAC. Otherwise a volume never put back, back.
 	if (ring_up) audio_alarm_extra(ring_extra_dev());
-	if (ring_up) ring_decide();
+	if (ring_up) ring_status_came();
 	al_ring_audio();
 	ring_vols_leftover();
 }
@@ -4911,6 +4929,8 @@ static lv_timer_t *aud_store_timer;
 static void aud_store_done(char *reply, void *data) {}
 static void aud_store(lv_timer_t *t) {
 	aud_store_timer = NULL;
+	// not while an alarm has the levels (its volume, Playback down): stored, they'd come back after a power cut
+	if (ring_busy()) { aud_store_timer = timer_once(aud_store, AUD_STORE_MS); return; }
 	helper_request("audio-store\n", aud_store_done, NULL);
 }
 static void aud_released(lv_event_t *e) {
@@ -6717,15 +6737,18 @@ static void build_settings(lv_obj_t *scr) {
 	aud_dac_card = table_card(pa_);
 	aud_dac_row[DAC_CONN] = table_row(aud_dac_card, UI_ICON_CABLE, STR_AUDIO_DAC_ROW_CONNECTION, &aud_dac_val[DAC_CONN]);
 	aud_dac_row[DAC_CLOCK] = table_row(aud_dac_card, UI_ICON_METRONOME, STR_AUDIO_DAC_ROW_CLOCK, &aud_dac_val[DAC_CLOCK]);
-	aud_dac_row[DAC_RES] = table_row(aud_dac_card, UI_ICON_AUDIO_WAVEFORM, STR_AUDIO_DAC_ROW_RES, &aud_dac_val[DAC_RES]);
+	aud_dac_row[DAC_PCM] = table_row(aud_dac_card, UI_ICON_AUDIO_WAVEFORM, STR_AUDIO_DAC_ROW_PCM, &aud_dac_val[DAC_PCM]);
+	aud_dac_row[DAC_DSD] = table_row(aud_dac_card, UI_ICON_DISC_3, STR_AUDIO_DAC_ROW_DSD, &aud_dac_val[DAC_DSD]);
 	aud_dac_row[DAC_STATUS] = table_row(aud_dac_card, UI_ICON_PLAY, STR_AUDIO_DAC_ROW_STATUS, &aud_dac_val[DAC_STATUS]);
-	// Res can be two lines (aud_dac_show): the row as tall as it needs, and never less than the others
-	lv_obj_set_height(aud_dac_row[DAC_RES], LV_SIZE_CONTENT);
-	lv_obj_set_style_min_height(aud_dac_row[DAC_RES], TABLE_ROW_H, 0);
-	lv_obj_set_style_pad_ver(aud_dac_row[DAC_RES], 9, 0);
-	lv_label_set_long_mode(aud_dac_val[DAC_RES], LV_LABEL_LONG_WRAP);
-	lv_obj_set_height(aud_dac_val[DAC_RES], LV_SIZE_CONTENT);
-	lv_obj_set_style_text_line_space(aud_dac_val[DAC_RES], 4, 0);
+	// PCM and DSD can be more than a line (aud_dac_show): the row as tall as it needs, and never less than the others
+	for (int i = DAC_PCM; i <= DAC_DSD; i++) {
+		lv_obj_set_height(aud_dac_row[i], LV_SIZE_CONTENT);
+		lv_obj_set_style_min_height(aud_dac_row[i], TABLE_ROW_H, 0);
+		lv_obj_set_style_pad_ver(aud_dac_row[i], 9, 0);
+		lv_label_set_long_mode(aud_dac_val[i], LV_LABEL_LONG_WRAP);
+		lv_obj_set_height(aud_dac_val[i], LV_SIZE_CONTENT);
+		lv_obj_set_style_text_line_space(aud_dac_val[i], 4, 0);
+	}
 	lv_obj_add_flag(aud_dac_card, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_create(aud_dac_tick, 1000, NULL);
 	lv_timer_create(vol_watch, VOL_WATCH_MS, NULL);
@@ -6738,7 +6761,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_width(aud_note, LV_PCT(100));
 	lv_obj_set_style_text_font(aud_note, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(aud_note, lv_color_hex(C_DIM), 0);
-	// The mixer's rate (of-audio's mixer_rate), while the audio's mixed
+	// Alarms through this DAC (of-audio's alarms=), for a USB DAC
 	aud_alarms_row = switch_row(pa_, STR_AUDIO_ALARMS, false, aud_alarms_changed);
 	lv_obj_set_style_pad_right(aud_alarms_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
 	aud_alarms_note = lv_label_create(pa_);
@@ -6746,6 +6769,7 @@ static void build_settings(lv_obj_t *scr) {
 	lv_obj_set_width(aud_alarms_note, LV_PCT(100));
 	lv_obj_set_style_text_font(aud_alarms_note, &lv_font_montserrat_16, 0);
 	lv_obj_set_style_text_color(aud_alarms_note, lv_color_hex(C_DIM), 0);
+	// The mixer's rate (of-audio's mixer_rate), while the audio's mixed
 	aud_rate_row = switch_row(pa_, STR_AUDIO_RATE, false, aud_rate_changed);
 	lv_obj_set_style_pad_right(aud_rate_row, BL_SLIDER_H / 2 + SLIDER_KNOB_PAD, 0);
 	aud_rate_note = lv_label_create(pa_);
@@ -7745,6 +7769,8 @@ static lv_timer_t *ring_fade_timer;    // what plays fading out as it rings, or 
 static int ring_fade_dir;              // ... -1 out, 1 in (0: not fading)
 static uint32_t ring_fade_at;          // ... since
 static bool ring_decided;              // whether what plays is muted or stopped has been decided (it waits for of-audio's status, ringing as Sprite starts)
+static bool ring_waiting;              // ringing before of-audio's status is known (as Sprite starts): its sound waits for it, RING_STATUS_MAX_MS at most
+static bool ring_on_alert;             // the sound was started on of-audio's alert device (not the default)
 static lv_timer_t *ring_restore_timer; // ... and after it's stopped, to put the volume back once it's quite gone
 static uint32_t ring_vol_wait;
 static char ring_name[80];             // what the ring screen says (the alarm's name)
@@ -8360,6 +8386,7 @@ static void build_alarm(lv_obj_t *scr) {
 // too while that's a DAC, and what played stopped.
 #define RING_RESTORE_MS 400
 #define RING_HUSH_MS 2000
+#define RING_STATUS_MAX_MS 5000
 #define RING_FADE_OUT_MS 300
 #define RING_DRAIN_MS 450
 #define RING_FADE_IN_MS 1000
@@ -8526,21 +8553,70 @@ static void al_ring_audio(void) {
 }
 
 static void ring_vol_wait_tick(lv_timer_t *t);
+static void ring_fade(int dir);
 
 // What was playing has had its time to stop: the alarm's sound starts, and its volume once it has
 static void ring_sound_start(void) {
 	ring_hushing = false;
 	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1;
-	audio_alarm_start(ring_alert() ? "alert" : NULL, ring_extra_dev());
+	ring_on_alert = ring_alert();
+	audio_alarm_start(ring_on_alert ? "alert" : NULL, ring_extra_dev());
 	ring_vol_wait = lv_tick_get();
 	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
 }
 
 static void ring_hush_tick(lv_timer_t *t) {
+	if (ring_waiting) {
+		// of-audio's status never came: what plays stopped, and the alarm on the default after the usual wait, as before of-audio had an alert device
+		ring_waiting = false;
+		fprintf(stderr, "sprite: alarm: where its sound goes isn't known\n");
+		ring_decide();
+		lv_timer_set_period(t, RING_HUSH_MS);
+		return;
+	}
 	lv_timer_delete(ring_hush_timer);
 	ring_hush_timer = NULL;
 	ring_sound_start();
 }
+
+// What plays faded out (muted for the alarm) or stopped, then the alarm's sound once that's done (al_ring_audio puts the cards' volume up once it's started).
+// Ringing before where the sound goes is known (as Sprite starts), the cards are right down meanwhile, and of-audio's status is asked for at once and waited for: when it comes this is done again (ring_status_came), properly. On the default, the sound would go through Playback, which the alarm then muted with what plays.
+// again: done again, its wait starting over. Otherwise a wait from one just before goes on.
+static void ring_plan(bool again) {
+	uint32_t wait;
+	bool mutes = aud_known && ring_mutes();
+	ring_hushing = !mutes;
+	ring_fade(0); // (one fading back in after an alarm just before: from where it's got to)
+	if (mutes) ring_fade_dir = -1; // (what plays left to the fade: al_ring_audio keeps what it is first)
+	al_ring_audio();
+	if (mutes) ring_fade(-1);
+	ring_waiting = !aud_known;
+	if (aud_known) {
+		bool stopped = ring_decide();
+		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin") || (ring_on_dac() && !aud_direct); // (what plays, on the alarm's card: direct, it waits for the DAC to be let go of by itself)
+		wait = !shares ? 0 : mutes ? RING_FADE_OUT_MS + RING_DRAIN_MS : stopped ? RING_HUSH_MS : 0;
+	} else {
+		wait = RING_STATUS_MAX_MS;
+		aud_refresh();
+	}
+	if (again && ring_hush_timer) {
+		lv_timer_delete(ring_hush_timer);
+		ring_hush_timer = NULL;
+	}
+	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }
+	else if (wait) ring_hush_timer = lv_timer_create(ring_hush_tick, wait, NULL);
+	else ring_sound_start();
+}
+
+// of-audio's status, as an alarm rings: planned now if it was waiting for it; and a sound started on the default before it was known (it never came in time) moved to the alert device
+static void ring_status_came(void) {
+	if (ring_waiting && aud_known) ring_plan(true);
+	else ring_decide();
+	if ((ring_vol_timer || ring_sound_on) && ring_on_alert != ring_alert()) ring_sound_start();
+}
+
+// An alarm has the volumes now: ringing, or putting them back after
+static bool ring_busy(void) { return ring_up || ring_restore_timer || ring_fade_timer; }
 
 static void ring_vol_wait_tick(lv_timer_t *t) {
 	if (!audio_alarm_started() && lv_tick_elaps(ring_vol_wait) < 1500) return;
@@ -8703,22 +8779,8 @@ void shell_alarm_ring(const struct alarm *a) {
 		ring_vol_timer = NULL;
 	}
 	ring_sound_on = false; // (its volume up only once its sound's started, after what plays has gone)
-	uint32_t wait = RING_HUSH_MS; // (where the sound goes not known yet, ringing as Sprite starts: decided once it is, and its sound waits meanwhile, the cards right down)
 	ring_decided = false;
-	bool mutes = aud_known && ring_mutes();
-	ring_hushing = !mutes;
-	ring_fade(0); // (one fading back in after an alarm just before: from where it's got to)
-	if (mutes) ring_fade_dir = -1; // (what plays left to the fade: al_ring_audio keeps what it is first)
-	al_ring_audio();
-	if (mutes) ring_fade(-1);
-	if (aud_known) {
-		bool stopped = ring_decide();
-		bool shares = !ring_alert() || !strcmp(aud_kind, "builtin") || (ring_on_dac() && !aud_direct); // (what plays, on the alarm's card: direct, it waits for the DAC to be let go of by itself)
-		wait = !shares ? 0 : mutes ? RING_FADE_OUT_MS + RING_DRAIN_MS : stopped ? RING_HUSH_MS : 0;
-	}
-	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }
-	else if (wait) ring_hush_timer = lv_timer_create(ring_hush_tick, wait, NULL);
-	else ring_sound_start();
+	ring_plan(false);
 	if (!ring_timer) ring_timer = lv_timer_create(ring_tick, 1000, NULL);
 	sprite_request_frame();
 	sprite_lvgl_kick();
@@ -8728,7 +8790,7 @@ static void alarms_go(lv_timer_t *t) { alarms_live = true; }
 
 void shell_alarm_quiet(void) {
 	audio_alarm_stop();
-	ring_hushing = ring_sound_on = false;
+	ring_hushing = ring_sound_on = ring_waiting = false;
 	if (ring_hush_timer) {
 		lv_timer_delete(ring_hush_timer);
 		ring_hush_timer = NULL;

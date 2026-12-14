@@ -227,8 +227,9 @@ void shell_alarm_ring(const struct alarm *a); // shell.c: the alarm's screen, it
 void shell_alarm_quiet(void);
 void shell_clock_stamp(void);                 // shell.c: the time as Sprite stops, so it's trusted after a restart                 // and gone
 // audio.c: the alarm's sound, made here, over and over till it's stopped, rising from quiet
-// to full over its first half minute; into ALSA's default and, while that's a USB DAC, the
-// OpenFrame's own card as well (extra_card; NULL for none). An output that won't play is
+// to full over its first half minute; into dev (of-audio's alert, or ALSA's default) and
+// extra_dev as well (of-audio's alert_dac, a DAC set to have alarms too; or, before of-audio
+// had alert, the OpenFrame's own card while the output's a DAC). A device that won't play is
 // tried again each second.
 void audio_alarm_start(const char *dev, const char *extra_dev); // dev: of-audio's alert, or NULL for the default; extra_dev: another it plays on too (NULL: none)
 void audio_alarm_extra(const char *dev);      // another device it plays on as well, from now (NULL: none)
@@ -338,14 +339,17 @@ int audio_test_state(void);    // 0 idle, 1 left, 2 right, 3 both, -1 it couldn'
 void audio_test_seen(void);    // a "couldn't" has been said
 struct audio_dac {
 	char name[80], speed[24];    // "Audient iD4", "high speed"
-	int bits_min, bits_max, rate_min, rate_max, channels;
-	int rates[16], n_rates, bits[8], n_bits; // every rate and bit depth it takes, lowest first
+	int bits_min, bits_max, rate_min, rate_max, channels; // (PCM: its bits and rates)
+	int rates[32], n_rates, bits[8], n_bits; // every PCM rate and bit depth it takes, lowest first
 	bool rates_continuous;       // any rate from rate_min to rate_max (rates then has the ends)
+	bool rates_more;             // more rates than rates[] holds: rate_min to rate_max is all that's sure
+	int dsd[8], n_dsd;           // native DSD it takes (not DSD over PCM, which looks like PCM), as DSD64's 64, lowest first
 	bool async;                  // it keeps the time itself (an asynchronous USB endpoint)
 	bool running;                // playing now, with
 	int run_bits, run_rate;      // the format in use and the momentary rate
 	bool hw_known;               // the kernel has hw_params in /proc (6.18.65 on): then, as it plays,
 	int hw_bits, hw_rate;        // the bits and the rate it was opened at (0 while closed)
+	int hw_dsd;                  // ... and, opened for native DSD, which (64 for DSD64; hw_bits 0)
 };
 bool audio_dac_info(const char *card, struct audio_dac *d); // a USB DAC's connection (/proc)
 int sysinfo_backlight_max(void);              // the hardware's highest level, -1 if unknown
