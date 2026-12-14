@@ -7643,6 +7643,8 @@ static lv_timer_t *ring_timer;
 static struct ring_vol { char card[32], ctl[64]; struct audio_level lvl; int set; } ring_vols[RING_VOLS]; // (set: the level it took, -1 till it's been set)
 static int ring_vols_n;
 static lv_timer_t *ring_vol_timer;     // waiting for the sound to start, to raise the volume in its silence
+static lv_timer_t *ring_hush_timer;    // ... and before that, the cards turned down, for what was playing to stop
+static bool ring_hushing;              // (meanwhile: the alarm's volume is 0)
 static lv_timer_t *ring_restore_timer; // ... and after it's stopped, to put the volume back once it's quite gone
 static uint32_t ring_vol_wait;
 static char ring_name[80];             // what the ring screen says (the alarm's name)
@@ -8234,7 +8236,13 @@ static void build_alarm(lv_obj_t *scr) {
 // starts or stops is heard at the alarm's volume. What each card was is kept in the state
 // directory too (alarm-volume, a line each: card, control, level), so if Sprite starts again
 // while it rings, or before it put it back, it's that that's put back.
+//
+// Before any of that, the cards are turned right down (muted, where they can be), and what was
+// playing is told to stop. Only once it's had RING_HUSH_MS to go (Lyrion to pause its player,
+// Shairport Sync's service to stop, and the mixer's last 0.4 s to play out) does the alarm's
+// sound start: else what was playing is heard for a moment at the alarm's volume.
 #define RING_RESTORE_MS 400
+#define RING_HUSH_MS 2000
 
 // The OpenFrame's own card while the sound goes to another, and the control for its volume
 static const char *own_card(char *ctl, size_t n) {
@@ -8318,7 +8326,7 @@ static void ring_vols_leftover(void) {
 // The alarm's volume on the cards it rings on (again each second while it rings: what's
 // changed it, or a card that's come or gone, is put right)
 static void al_ring_audio(void) {
-	if (!ring_up || ring_vol_timer) return; // (not till its sound's started)
+	if (!ring_up || (ring_vol_timer && !ring_hushing)) return; // (not till its sound's started, unless it's turned down meanwhile)
 	struct { const char *card, *ctl; } want[RING_VOLS];
 	int nw = 0;
 	char own_ctl[64];
@@ -8352,11 +8360,29 @@ static void al_ring_audio(void) {
 	for (int i = 0; i < ring_vols_n; i++) {
 		const char *c = ring_vols[i].card, *ctl = ring_vols[i].ctl;
 		if (ring_vols[i].set >= 0 && audio_volume(c, ctl) == ring_vols[i].set) continue;
+		if (ring_hushing) { audio_set_volume(c, ctl, 0); ring_vols[i].set = audio_volume(c, ctl); continue; } // (0 mutes, where the card can)
 		audio_set_volume(c, ctl, ring_volume);
 		// a low one can round down to nothing on a card with few steps (the OpenFrame 1's 32): up a step at a time till it's heard
 		for (int v = ring_volume + 1; audio_volume(c, ctl) <= 0 && v <= 100; v++) audio_set_volume(c, ctl, v);
 		ring_vols[i].set = audio_volume(c, ctl);
 	}
+}
+
+static void ring_vol_wait_tick(lv_timer_t *t);
+
+// What was playing has had its time to stop: the alarm's sound starts, and its volume once it has
+static void ring_sound_start(void) {
+	ring_hushing = false;
+	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1;
+	audio_alarm_start(own_card(NULL, 0));
+	ring_vol_wait = lv_tick_get();
+	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
+}
+
+static void ring_hush_tick(lv_timer_t *t) {
+	lv_timer_delete(ring_hush_timer);
+	ring_hush_timer = NULL;
+	ring_sound_start();
 }
 
 static void ring_vol_wait_tick(lv_timer_t *t) {
@@ -8460,18 +8486,25 @@ void shell_alarm_ring(const struct alarm *a) {
 	lv_obj_move_foreground(ring_scr);
 	ring_up = true;
 	sprite_set_alarm(true);
-	// Its sound: an app that's playing stops for it, and the card's volume is the alarm's once
-	// the sound's started (al_ring_audio). A volume still to be put back from one just before
-	// stays as it is: what's kept is what it was before that.
+	// Its sound: the cards turned right down first, so whatever's playing is silenced at once, and
+	// told to stop. Once it's had time to (if anything was), the alarm's sound starts, and the
+	// cards' volume is the alarm's once it has (al_ring_audio). A volume still to be put back
+	// from one just before stays as it is: what's kept is what it was before that.
 	if (ring_restore_timer) {
 		lv_timer_delete(ring_restore_timer);
 		ring_restore_timer = NULL;
 	}
 	for (int i = 0; i < ring_vols_n; i++) ring_vols[i].set = -1; // (another alarm, in one's place: its volume)
-	nowplaying_alarm(true);
-	audio_alarm_start(own_card(NULL, 0));
-	ring_vol_wait = lv_tick_get();
-	if (!ring_vol_timer) ring_vol_timer = lv_timer_create(ring_vol_wait_tick, 50, NULL);
+	if (ring_vol_timer) { // (another alarm, in one's place: its sound starts again too)
+		lv_timer_delete(ring_vol_timer);
+		ring_vol_timer = NULL;
+	}
+	ring_hushing = true;
+	al_ring_audio();
+	bool stopped = nowplaying_alarm(true);
+	if (ring_hush_timer) { /* (hushing already, for one just before: its wait goes on) */ }
+	else if (stopped) ring_hush_timer = lv_timer_create(ring_hush_tick, RING_HUSH_MS, NULL);
+	else ring_sound_start();
 	if (!ring_timer) ring_timer = lv_timer_create(ring_tick, 1000, NULL);
 	sprite_request_frame();
 	sprite_lvgl_kick();
@@ -8481,6 +8514,11 @@ static void alarms_go(lv_timer_t *t) { alarms_live = true; }
 
 void shell_alarm_quiet(void) {
 	audio_alarm_stop();
+	ring_hushing = false;
+	if (ring_hush_timer) {
+		lv_timer_delete(ring_hush_timer);
+		ring_hush_timer = NULL;
+	}
 	if (ring_vol_timer) {
 		lv_timer_delete(ring_vol_timer);
 		ring_vol_timer = NULL;

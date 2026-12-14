@@ -1307,14 +1307,15 @@ void nowplaying_asleep(bool asleep) {
 	}
 }
 
-// An alarm's ringing: whatever plays stops for good, as for anything newer (an app told to stop, AirPlay's session ended), and nothing carries on after it
-void nowplaying_alarm(bool on) {
-	if (!on || !np.active) return;
+// An alarm's ringing: whatever plays stops for good, as for anything newer (an app told to stop, AirPlay's session ended), and nothing carries on after it. True if something was playing, so its sound has a moment to go before the alarm's starts
+bool nowplaying_alarm(bool on) {
+	if (!on || !np.active) return false;
 	if (np.app[0]) app_stop("an alarm");
 	else airplay_drop("an alarm");
 	clear_all();
 	np_refresh();
 	shell_nowplaying_changed();
+	return true;
 }
 
 // An app's gone (closed, or crashed): its session with it, said or not
