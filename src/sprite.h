@@ -302,6 +302,8 @@ struct sprite_net {
 	char eth_ip[48], wifi_ip[48];
 	int wifi_dbm;         // the signal of the network joined, in dBm; 0 when unknown
 	bool notes;           // of-netplan has something to say about the settings files
+	bool wifi_ap;         // the wired network is being shared over Wi-Fi (an access point)
+	bool wifi_ap_on;      // ... and it's on the air, for devices to join
 };
 void sysinfo_net(struct sprite_net *out);
 // Where an address is shown alone (to log in to, say), it's the wired one when there's both:
@@ -399,6 +401,11 @@ struct wifi_status {
 	char ssid[WIFI_SSID_MAX + 1];   // the network joined
 	char saved[WIFI_SSID_MAX * 4 + 1]; // the network in settings/wifi.txt, if any
 	char address[16];
+	// Sharing the wired network over Wi-Fi, on a card that can (ap empty otherwise)
+	char ap[12];                    // off, nocard, nocable, starting, on or failed
+	bool ap_share;                  // settings/accesspoint.txt turns it on
+	char ap_name[WIFI_SSID_MAX * 4 + 1]; // the name it shares as (or did last)
+	int ap_clients;                 // devices joined
 };
 typedef void (*wifi_scan_cb)(const struct wifi_net *nets, int n, const char *error, void *data);
 typedef void (*wifi_status_cb)(const struct wifi_status *s, const char *error, void *data);
@@ -407,4 +414,6 @@ void wifi_scan(wifi_scan_cb cb, void *data);       // strongest first, one per n
 void wifi_status(wifi_status_cb cb, void *data);
 void wifi_join(const char *ssid, const char *password, wifi_done_cb cb, void *data);
 void wifi_forget(wifi_done_cb cb, void *data);
+void wifi_ap_set(const char *name, const char *password, wifi_done_cb cb, void *data); // share the wired network
+void wifi_ap_off(wifi_done_cb cb, void *data);
 int wifi_level(int dbm);                          // 1-4 bars

@@ -189,12 +189,23 @@ void sysinfo_net(struct sprite_net *n) {
 	if (getifaddrs(&ifa) == 0) {
 		for (i = ifa; i; i = i->ifa_next) {
 			if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
-			char *dst = !strcmp(i->ifa_name, "eth0") ? n->eth_ip : !strcmp(i->ifa_name, "wlan0") ? n->wifi_ip : NULL;
+			// (br0: eth0's bridge while the wired network's shared over Wi-Fi, which has its address)
+			char *dst = !strcmp(i->ifa_name, "eth0") || !strcmp(i->ifa_name, "br0") ? n->eth_ip : !strcmp(i->ifa_name, "wlan0") ? n->wifi_ip : NULL;
 			if (dst) inet_ntop(AF_INET, &((struct sockaddr_in *)i->ifa_addr)->sin_addr, dst, sizeof n->eth_ip);
 		}
 		freeifaddrs(ifa);
 	}
-	if (n->wifi_up) n->wifi_dbm = wifi_signal("wlan0");
+	// Sharing the wired network: openframe-scripts' accesspoint says how it's going while its
+	// service runs (on, or waiting for the cable or the card, starting, failed)
+	char ap[16] = "";
+	FILE *apf = fopen("/run/of-accesspoint/state", "r");
+	if (apf) {
+		if (!fgets(ap, sizeof ap, apf)) ap[0] = 0;
+		fclose(apf);
+	}
+	n->wifi_ap = ap[0] != 0;
+	n->wifi_ap_on = !strncmp(ap, "on", 2) && (ap[2] == '\n' || !ap[2]);
+	if (n->wifi_up && !n->wifi_ap) n->wifi_dbm = wifi_signal("wlan0");
 	// of-netplan's notes for the login prompt (sysinfo_netinfo reads them): any at all?
 	FILE *f = fopen("/var/lib/of-netplan/issue.note", "r");
 	if (f) {
@@ -218,6 +229,7 @@ static void addresses(struct sprite_netinfo *o) {
 		.a = { .ifa_family = AF_INET },
 	};
 	unsigned eth = if_nametoindex("eth0"), wifi = if_nametoindex("wlan0");
+	unsigned br = if_nametoindex("br0"); // eth0's bridge, sharing the wired network over Wi-Fi: its address is the wired one
 	if (send(fd, &req, sizeof req, 0) < 0) { close(fd); return; }
 	char buf[8192] __attribute__((aligned(4)));
 	for (bool done = false; !done;) {
@@ -227,7 +239,7 @@ static void addresses(struct sprite_netinfo *o) {
 			if (h->nlmsg_type == NLMSG_DONE || h->nlmsg_type == NLMSG_ERROR) { done = true; break; }
 			if (h->nlmsg_type != RTM_NEWADDR) continue;
 			struct ifaddrmsg *a = NLMSG_DATA(h);
-			struct sprite_netif *nif = a->ifa_index == eth ? &o->eth : a->ifa_index == wifi ? &o->wifi : NULL;
+			struct sprite_netif *nif = a->ifa_index == eth || (br && a->ifa_index == br) ? &o->eth : a->ifa_index == wifi ? &o->wifi : NULL;
 			if (!nif || nif->ip[0] || a->ifa_scope != RT_SCOPE_UNIVERSE) continue;
 			uint32_t flags = a->ifa_flags;
 			struct in_addr addr = { 0 };
@@ -258,7 +270,7 @@ static void gateways(struct sprite_netinfo *o) {
 	while (fgets(line, sizeof line, f)) {
 		if (sscanf(line, "%15s %x %x %x %*d %*d %u", name, &dest, &gw, &flags, &metric) != 5) continue;
 		if (dest || !(flags & 0x2)) continue; // RTF_GATEWAY on the default route
-		struct sprite_netif *nif = !strcmp(name, "eth0") ? &o->eth : !strcmp(name, "wlan0") ? &o->wifi : NULL;
+		struct sprite_netif *nif = !strcmp(name, "eth0") || !strcmp(name, "br0") ? &o->eth : !strcmp(name, "wlan0") ? &o->wifi : NULL;
 		unsigned *best = nif == &o->eth ? &best_eth : &best_wifi;
 		if (!nif || metric >= *best) continue;
 		*best = metric;

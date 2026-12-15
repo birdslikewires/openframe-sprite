@@ -416,6 +416,34 @@ wifi.head.networks = NETWORKS
 # Button
 wifi.connect = Connect
 
+## Network: sharing the wired network over Wi-Fi (an access point), on an OpenFrame 1
+
+# Button, beside Choose network while no network is set up
+wifi.ap.set_up = Access point
+# Button, on the password screen
+wifi.ap.share = Share
+# Button, and in its question
+wifi.ap.stop = Stop sharing
+# Status. %s is the name devices see
+wifi.ap.sharing_as = Sharing as %s
+wifi.ap.starting = Starting to share as %s...
+wifi.ap.couldnt = Couldn't share as %s
+# Status
+wifi.ap.no_cable = Waiting for the network cable
+wifi.ap.no_card = Waiting for the Wi-Fi card
+wifi.ap.not_sharing = Not sharing
+# Beside the status: the devices joined
+wifi.ap.one_device = 1 device
+wifi.ap.devices = %d devices
+# Titles
+wifi.ap.couldnt_share = Couldn't share the wired network
+wifi.ap.couldnt_stop = Couldn't stop sharing
+# Toast
+wifi.ap.stopped = Stopped sharing
+# Title, then its note
+wifi.ap.stop_ask = Stop sharing?
+wifi.ap.stop_ask.note = Phones and laptops joined to it lose their connection to your network.
+
 ## Typing a name or password
 
 # Heading over the box
@@ -444,6 +472,11 @@ entry.share.hint = Such as //192.168.1.20/Music, as the computer or NAS names it
 entry.share_user = Its user name
 entry.share_user.hint = Leave it empty for a share anyone can open
 entry.share_password.hint = The password that goes with that user name
+# Title, and its note
+entry.ap_name = A name for the access point
+entry.ap_name.hint = Phones and laptops show it in their list of Wi-Fi networks
+# Note under the password, for the access point
+entry.ap_password.hint = 8 to 63 characters. Anyone with it joins your network, so choose one that's hard to guess.
 
 ## Network: details
 
@@ -910,6 +943,7 @@ welcome.start = Start
 helper.boot_readonly = The settings on OF-BOOT can't be changed just now.
 helper.preparing_wifi = The Wi-Fi settings couldn't be prepared.
 helper.netplan = The network settings couldn't be applied.
+helper.busy = We're still changing the network settings. Try again in a moment.
 helper.no_wifi = No Wi-Fi.
 helper.wpa = Wi-Fi couldn't be started.
 helper.no_network_name = No network name.
@@ -923,6 +957,10 @@ helper.share_unreachable = The computer or NAS didn't answer. Check its address,
 helper.share_failed = The share couldn't be opened.
 helper.music_needs_update = This needs an update to the OpenFrame's system first.
 helper.wifi_password_length = The password must be 8 to 63 characters.
+helper.ap_password = The password must be 8 to 63 letters, digits or symbols.
+helper.ap_sharing = The OpenFrame is sharing its wired network over Wi-Fi. Stop sharing first.
+helper.ap_card = This OpenFrame's Wi-Fi card can't share the wired network.
+helper.ap_wifi_set = The Wi-Fi card can't join a network and share one at once. Forget the network first.
 helper.no_password = No password.
 helper.ssh_password_length = The password must be 8 to 64 characters.
 helper.password_not_set = The password couldn't be set.

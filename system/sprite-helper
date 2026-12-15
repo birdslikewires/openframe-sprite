@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## sprite-helper v26.12.3 (14th December 2026)
+## sprite-helper v26.12.4 (15th December 2026)
 ##  Does the few things sprite (which runs as its own user, sprite) can't do itself. systemd starts one of these per connection to /run/sprite-helper.sock, with the connection as stdin and stdout. It reads one request, answers "ok" or "error: <reason>", and exits. A reason an owner may see is a key (helper.name_length, say), which Sprite shows as its text in src/strings/en_gb.txt; the rest (about apps, or requests Sprite never makes) are plain text. Requests:
 ##
 ##    set <key> <value>     set a setting in settings/interface.txt (an empty value clears it): startup (an app name), calibration (six numbers), clock (24h or 12h), seconds, nowplaying and ping (yes or no; ping=no stops sprite-ping), screensaver and sleep (minutes), saver (a screensaver app's id), warmth or greys (-50 to 50, from the panel's own), keyboard (an xkb layout: us, ie, de, fr, es, it, nl, pt, se, no, dk, fi, ch or be; empty for UK), app.<id>.<name> (an app's option: on or off for a switch, text for one that's typed; a service's goes into settings/services.txt as <id>.<name>=, or into the file it keeps it in itself, and a running service is started again with it)
 ##    reboot                restart the OpenFrame
 ##    poweroff              switch it off
 ##    wifi-scan             look for Wi-Fi networks: wpa_cli's scan results, one network a line (bssid, frequency, signal dBm, flags, SSID, tab-separated, the SSID escaped as wpa_cli escapes it), then "ok"
-##    wifi-status           the Wi-Fi state, as key=value lines, then "ok": interface, saved (the network named in settings/wifi.txt), wpa_state, ssid (the one joined, escaped), address, and trouble=yes when wpa_supplicant has given up on the network for now (most often a wrong password). Never the password.
+##    wifi-status           the Wi-Fi state, as key=value lines, then "ok": interface, saved (the network named in settings/wifi.txt), wpa_state, ssid (the one joined, escaped), address, and trouble=yes when wpa_supplicant has given up on the network for now (most often a wrong password). Never the password. On an OpenFrame whose card can share the wired network over Wi-Fi (openframe-scripts' accesspoint capable), its state too: ap (off, nocard, nocable, starting, on or failed), ap_share=yes if settings/accesspoint.txt turns it on, ap_name (the name in that file, shared or not), ap_clients (the devices joined)
 ##    wifi-join             join a network: the request line, then a line with its name (SSID) and a line with its password (empty for an open network). They go into settings/wifi.txt, as name= and password=, and of-netplan applies them, as it would at boot. Answers once they're written.
 ##    wifi-forget           empty name= and password= in settings/wifi.txt, and apply that
+##    ap-set                share the wired network over Wi-Fi: the request line, then a line with the name devices see (1 to 32 characters) and a line with the password (8 to 63 printable characters: WPA2, never open). Into settings/accesspoint.txt, as share=yes, name= and password=, and of-netplan applies it. Only while no Wi-Fi network is set up (helper.ap_wifi_set otherwise), as the card can't do both
+##    ap-off                stop sharing: share=no in settings/accesspoint.txt, and its password emptied (the name's kept, to offer next time), and apply that
 ##    app-start <id> [:N] [saver] [reopened]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, as the screensaver with saver, and with reopened when it's been closed to be opened again at once (for a change of sound output, or of its options), which it's told as SPRITE_REOPENED=1, to carry on as it was: answers "pid <main pid>", then "ok"
 ##    app-stop <id>         stop an app: SIGTERM to all its processes, SIGKILL 2 s later
 ##    app-saver <id> on|off  tell a running app with screensaver.args= that it's become the screensaver (SIGUSR1), or stopped being it (SIGUSR2)
@@ -73,6 +75,9 @@ SHARESTXT="/boot/settings/shares.txt"
 SHARESTEMPLATE="/usr/lib/openframe/settings/shares.txt"
 MUSICMOUNT="/usr/lib/openframe/music-mount"
 WIFITEMPLATE="/usr/lib/openframe/settings/wifi.txt"
+APTXT="/boot/settings/accesspoint.txt"
+APTEMPLATE="/usr/lib/openframe/settings/accesspoint.txt"
+ACCESSPOINT="/usr/lib/openframe/accesspoint"
 WPACTRL="/run/wpa_supplicant"          # where netplan's wpa_supplicant listens
 SCANCTRL="/run/sprite-helper-wpa"      # ... and ours, when we start one to scan
 
@@ -102,9 +107,10 @@ wifi_if() {
 	return 1
 }
 
-# A value from settings/wifi.txt, read as of-netplan reads it: the last line for the key (any case, spaces around it), trimmed, and one pair of matching quotes taken off.
+# A value from settings/wifi.txt (or the file $2), read as of-netplan reads it: the last line for the key (any case, spaces around it), trimmed, and one pair of matching quotes taken off.
 wifi_txt_get() {
-	[ -r "$WIFITXT" ] || return 0
+	local F="${2:-$WIFITXT}"
+	[ -r "$F" ] || return 0
 	K="$1" awk '
 		{ sub(/\r$/, ""); if (NR == 1) sub(/^\xef\xbb\xbf/, "") }
 		index($0, "=") {
@@ -117,38 +123,79 @@ wifi_txt_get() {
 				v = substr(v, 2, length(v) - 2)
 			last = v
 		}
-		END { printf "%s", last }' "$WIFITXT"
+		END { printf "%s", last }' "$F"
 }
 
-# Write name= and password= into settings/wifi.txt (from the template if there isn't one), keeping every other line, and have of-netplan apply it. The values go in double quotes, which of-netplan takes off, so spaces and quotes at either end are kept as they are.
+# Write name= and password= into settings/wifi.txt (from the template if there isn't one), keeping every other line, and have of-netplan apply it.
 wifi_write() {
-	local NEW
-	# (the copy holds the password: nobody else's to read, even for a moment, and gone after; an EXIT trap ran after this function returned, with NEW out of scope, and left it in /tmp)
-	umask 077
-	NEW=$(mktemp) || answer "error: no temporary file"
-	WIFI_TMP=$NEW
-	trap 'rm -f "$WIFI_TMP" "$WIFI_TMP.2"' EXIT
-	if [ -f "$WIFITXT" ]; then
-		cp "$WIFITXT" "$NEW"
-	elif [ -f "$WIFITEMPLATE" ]; then
-		cp "$WIFITEMPLATE" "$NEW"
-	fi
-	# The values reach awk through the environment: awk -v would turn backslashes into escapes.
-	N="$1" P="$2" awk '
-		function line(k, v) { return v == "" ? k "=" : k "=\"" v "\"" }
-		index($0, "=") {
-			k = substr($0, 1, index($0, "=") - 1); gsub(/[[:space:]]/, "", k); k = tolower(k)
-			if (k == "name") { if (!dn) print line("name", ENVIRON["N"]); dn = 1; next }
-			if (k == "password") { if (!dp) print line("password", ENVIRON["P"]); dp = 1; next }
-		}
-		{ print }
-		END {
-			if (!dn) print line("name", ENVIRON["N"])
-			if (!dp) print line("password", ENVIRON["P"])
-		}' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW" || answer "error: helper.preparing_wifi"
-	chmod 600 "$NEW"
-	boot_write "$NEW" "$WIFITXT"
+	txt_write "$WIFITXT" "$WIFITEMPLATE" name "$1" password "$2"
+	netplan_start
+}
+
+# of-netplan applies the network settings. Once txt_write has changed one, it's started as the helper ends, even on an error after (so a request that wrote one file of two isn't left half applied), unless the request has started it itself.
+NETPLAN_DUE="" WIFI_TMP=""
+netplan_start() {
+	NETPLAN_DUE=""
 	systemctl --no-block start of-netplan.service || answer "error: helper.netplan"
+}
+
+# The network settings files are changed by one request at a time (Share then Stop sharing straight after could otherwise both copy the file before either wrote it, and the first to write lost)
+net_lock() {
+	exec 6>/run/sprite-helper-network.lock
+	flock -w 30 6 || answer "error: helper.busy"
+}
+
+# Set keys in the settings file $1 (from the template $2 if there isn't one): pairs of a key and its value follow, each key's lines replaced by one (a new key added at the end), every other line kept. A value other than plain letters, digits, dots, dashes and underscores goes in double quotes, which of-netplan takes off, so it's read back just as it is, spaces at either end and all.
+txt_write() {
+	local F="$1" T="$2" NEW K V
+	shift 2
+	# (the copy holds the password: in a folder nobody else can read, even for a moment, and gone after; an EXIT trap ran after this function returned, with NEW out of scope, and left it in /tmp)
+	umask 077
+	[ -n "$WIFI_TMP" ] || { WIFI_TMP=$(mktemp -d) || answer "error: no temporary file"; }
+	trap 'rm -rf "$WIFI_TMP"; [ -n "$NETPLAN_DUE" ] && systemctl --no-block start of-netplan.service' EXIT
+	NEW="$WIFI_TMP/settings.txt"
+	if [ -f "$F" ]; then
+		cp "$F" "$NEW" || answer "error: helper.preparing_wifi"
+	elif [ -f "$T" ]; then
+		cp "$T" "$NEW" || answer "error: helper.preparing_wifi"
+	else
+		: > "$NEW"
+	fi
+	while [ $# -ge 2 ]; do
+		K="$1" V="$2"
+		shift 2
+		# The value reaches awk through the environment: awk -v would turn backslashes into escapes.
+		K="$K" V="$V" awk '
+			function line(k, v) { return v ~ /^[A-Za-z0-9._-]*$/ ? k "=" v : k "=\"" v "\"" }
+			index($0, "=") {
+				k = substr($0, 1, index($0, "=") - 1); gsub(/[[:space:]]/, "", k); k = tolower(k)
+				if (k == ENVIRON["K"]) { if (!d) print line(k, ENVIRON["V"]); d = 1; next }
+			}
+			{ print }
+			END { if (!d) print line(ENVIRON["K"], ENVIRON["V"]) }' "$NEW" > "$NEW.2" && mv "$NEW.2" "$NEW" ||
+			answer "error: helper.preparing_wifi"
+	done
+	chmod 600 "$NEW"
+	boot_write "$NEW" "$F"
+	NETPLAN_DUE=1
+	rm -f "$NEW"
+}
+
+# Sharing the wired network over Wi-Fi: is it turned on in accesspoint.txt; is there anything to say about it (a card that can share, or sharing on or running, the card gone or not); and how it's going, for wifi-status.
+ap_share_on() {
+	case "$(wifi_txt_get share "$APTXT" | tr 'A-Z' 'a-z')" in yes|on|true|1) return 0 ;; esac
+	return 1
+}
+ap_status_wanted() {
+	[ -x "$ACCESSPOINT" ] || return 1
+	"$ACCESSPOINT" capable || ap_share_on || systemctl -q is-active of-accesspoint.service 2>/dev/null
+}
+ap_status() {
+	local NAME
+	"$ACCESSPOINT" status | sed -n 's/^state=/ap=/p; s/^clients=/ap_clients=/p'
+	ap_share_on && echo "ap_share=yes"
+	NAME=$(wifi_txt_get name "$APTXT")
+	echo "ap_name=${NAME//$'\n'/}"
 }
 
 # An app's manifest: the first directory to have the id wins, as in sprite.
@@ -949,6 +996,14 @@ case "$CMD" in
 		;;
 	wifi-scan)
 		IF=$(wifi_if) || answer "error: helper.no_wifi"
+		# (a scan would take the card from the access point, and the devices on it). Sharing just turned off, it stops in a moment, as of-netplan applies that: a scan asked for straight after waits for it.
+		if systemctl -q is-active of-accesspoint.service 2>/dev/null; then
+			ap_share_on && answer "error: helper.ap_sharing"
+			# (and for of-netplan to have finished with the card: a scan while it applies finds nothing)
+			for _ in $(seq 40); do systemctl -q is-active of-accesspoint.service of-netplan.service 2>/dev/null || break; sleep 0.5; done
+			systemctl -q is-active of-accesspoint.service 2>/dev/null && answer "error: helper.ap_sharing"
+			sleep 1
+		fi
 		CTRL="$WPACTRL"
 		if [ ! -S "$CTRL/$IF" ]; then
 			# No wpa_supplicant running for it (no network set up): start one of our own just for the scan. It puts the interface back down when it stops.
@@ -974,7 +1029,8 @@ case "$CMD" in
 		answer ok
 		;;
 	wifi-status)
-		IF=$(wifi_if) || answer "error: helper.no_wifi"
+		# (sharing, the card gone: how it's going, all the same, for the Wi-Fi row to say it's waiting for the card)
+		IF=$(wifi_if) || { ap_status_wanted && { echo "interface="; SAVED=$(wifi_txt_get name); echo "saved=${SAVED//$'\n'/}"; ap_status; answer ok; }; answer "error: helper.no_wifi"; }
 		echo "interface=$IF"
 		SAVED=$(wifi_txt_get name)
 		echo "saved=${SAVED//$'\n'/}"
@@ -985,6 +1041,7 @@ case "$CMD" in
 		fi
 		ADDR=$(ip -4 -o addr show dev "$IF" 2>/dev/null | awk '{ print $4; exit }')
 		echo "address=${ADDR%/*}"
+		ap_status_wanted && ap_status
 		answer ok
 		;;
 	wifi-join)
@@ -997,10 +1054,37 @@ case "$CMD" in
 		[[ "$NAME$PASS" =~ [[:cntrl:]] ]] && answer "error: helper.control_chars"
 		[ -z "$PASS" ] || (( ${#PASS} >= 8 && ${#PASS} <= 63 )) || [[ "$PASS" =~ ^[0-9a-fA-F]{64}$ ]] ||
 			answer "error: helper.wifi_password_length"
-		wifi_write "$NAME" "$PASS"
+		# Wi-Fi joined: the card can't share the wired network too, so that stops (in the same application of the settings). wifi.txt first: with a network in it, of-netplan doesn't share, even if accesspoint.txt couldn't be written.
+		net_lock
+		txt_write "$WIFITXT" "$WIFITEMPLATE" name "$NAME" password "$PASS"
+		ap_share_on && txt_write "$APTXT" "$APTEMPLATE" share no password ""
+		netplan_start
+		answer ok
+		;;
+	ap-set)
+		[ -x "$ACCESSPOINT" ] && "$ACCESSPOINT" capable || answer "error: helper.ap_card"
+		[ -z "$(wifi_txt_get name)" ] || answer "error: helper.ap_wifi_set"
+		IFS= read -r -t 5 NAME || answer "error: helper.no_network_name"
+		IFS= read -r -t 5 PASS || [ -n "$PASS" ] || PASS=""
+		# A name of 1-32 bytes without control characters, and a WPA2 password of 8-63 printable ASCII characters (all the keyboard on the screen has): never none, which would open the owner's network to anyone in range.
+		export LC_ALL=C
+		(( ${#NAME} >= 1 && ${#NAME} <= 32 )) || answer "error: helper.network_name_length"
+		[[ "$NAME" =~ [[:cntrl:]] ]] && answer "error: helper.control_chars"
+		(( ${#PASS} >= 8 && ${#PASS} <= 63 )) && [[ "$PASS" =~ ^[[:print:]]+$ ]] || answer "error: helper.ap_password"
+		net_lock
+		[ -z "$(wifi_txt_get name)" ] || answer "error: helper.ap_wifi_set"
+		txt_write "$APTXT" "$APTEMPLATE" share yes name "$NAME" password "$PASS"
+		netplan_start
+		answer ok
+		;;
+	ap-off)
+		net_lock
+		txt_write "$APTXT" "$APTEMPLATE" share no password ""
+		netplan_start
 		answer ok
 		;;
 	wifi-forget)
+		net_lock
 		wifi_write "" ""
 		answer ok
 		;;

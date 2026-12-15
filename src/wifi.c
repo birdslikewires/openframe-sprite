@@ -228,6 +228,10 @@ static void status_done(char *reply, void *p) {
 			else if (!strcmp(line, "wpa_state")) snprintf(s.state, sizeof s.state, "%s", v);
 			else if (!strcmp(line, "address")) snprintf(s.address, sizeof s.address, "%s", v);
 			else if (!strcmp(line, "trouble")) s.trouble = true;
+			else if (!strcmp(line, "ap")) snprintf(s.ap, sizeof s.ap, "%s", v);
+			else if (!strcmp(line, "ap_share")) s.ap_share = !strcmp(v, "yes");
+			else if (!strcmp(line, "ap_name")) snprintf(s.ap_name, sizeof s.ap_name, "%s", v);
+			else if (!strcmp(line, "ap_clients")) s.ap_clients = atoi(v);
 		}
 		s.connected = !strcmp(s.state, "COMPLETED") && s.address[0];
 	}
@@ -260,6 +264,23 @@ void wifi_join(const char *ssid, const char *password, wifi_done_cb cb, void *da
 	snprintf(req, sizeof req, "wifi-join\n%s\n%s\n", ssid, password);
 	helper_request(req, change_done, c);
 	explicit_bzero(req, sizeof req); // the password
+}
+
+void wifi_ap_set(const char *name, const char *password, wifi_done_cb cb, void *data) {
+	struct done_ctx *c = malloc(sizeof *c);
+	if (!c) return;
+	*c = (struct done_ctx){ cb, data };
+	char req[200];
+	snprintf(req, sizeof req, "ap-set\n%s\n%s\n", name, password);
+	helper_request(req, change_done, c);
+	explicit_bzero(req, sizeof req); // the password
+}
+
+void wifi_ap_off(wifi_done_cb cb, void *data) {
+	struct done_ctx *c = malloc(sizeof *c);
+	if (!c) return;
+	*c = (struct done_ctx){ cb, data };
+	helper_request("ap-off\n", change_done, c);
 }
 
 void wifi_forget(wifi_done_cb cb, void *data) {

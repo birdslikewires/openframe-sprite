@@ -811,8 +811,8 @@ static void clock_settings_changed(void) {
 
 static uint8_t eth_px[NET_ICON * NET_ICON], wifi_px[5][NET_ICON * NET_ICON], lock_px[NET_ICON * NET_ICON];
 static uint8_t warn_px[NET_ICON * NET_ICON], restart_px[2][NET_ICON * NET_ICON], speaker_px[3][NET_ICON * NET_ICON];
-static uint8_t download_px[NET_ICON * NET_ICON];
-static lv_image_dsc_t eth_img, wifi_img[5], lock_img, warn_img, restart_img[2], speaker_img[3], download_img;
+static uint8_t download_px[NET_ICON * NET_ICON], ap_px[2][NET_ICON * NET_ICON];
+static lv_image_dsc_t eth_img, wifi_img[5], lock_img, warn_img, restart_img[2], speaker_img[3], download_img, ap_img[2];
 
 static bool in_rect(double x, double y, double x0, double y0, double x1, double y1) {
 	return x >= x0 && x < x1 && y >= y0 && y < y1;
@@ -835,6 +835,14 @@ static int wifi_part(double x, double y) {
 	if (r >= 9.0 && r <= 11.1) return 3;
 	if (r >= 12.8 && r <= 14.9) return 4;
 	return 0;
+}
+
+// Sharing the wired network over Wi-Fi (an access point): a dot sending out two arcs either side
+static bool ap_shape(double x, double y) {
+	double dx = x - 10, dy = y - 10.5, r = sqrt(dx * dx + dy * dy);
+	if (r <= 2.1) return true;
+	if (fabs(dy) > fabs(dx)) return false; // within 45 degrees of straight out, left and right
+	return (r >= 4.6 && r <= 6.4) || (r >= 7.9 && r <= 9.7);
 }
 
 // Updates waiting: an arrow down into a tray ("download")
@@ -971,6 +979,16 @@ static void make_net_icons(void) {
 			download_px[y * NET_ICON + x] = (uint8_t)(a * 255 / 16);
 		}
 	make_img(&download_img, download_px);
+	for (int i = 0; i < 2; i++) { // sharing the wired network: faint while it starts, then bright
+		for (int y = 0; y < NET_ICON; y++)
+			for (int x = 0; x < NET_ICON; x++) {
+				int a = 0;
+				for (int sy = 0; sy < 4; sy++)
+					for (int sx = 0; sx < 4; sx++) a += ap_shape(x + (sx + 0.5) / 4, y + (sy + 0.5) / 4);
+				ap_px[i][y * NET_ICON + x] = (uint8_t)(a * (i ? 255 : 77) / 16);
+			}
+		make_img(&ap_img[i], ap_px[i]);
+	}
 	for (int i = 0; i < 3; i++) { // the speaker: no waves lit (silent), one, both
 		draw_speaker(speaker_px[i], i);
 		make_img(&speaker_img[i], speaker_px[i]);
@@ -978,7 +996,8 @@ static void make_net_icons(void) {
 }
 
 // Ethernet shows while a cable is connected, faint until it has an address. Wi-Fi shows unless
-// it's switched off or missing: bars by signal, all faint while not connected. An amber
+// it's switched off or missing: bars by signal, all faint while not connected. While it shares the
+// wired network (an access point) it's a dot with arcs either side, faint until it's on the air. An amber
 // warning shows left of them while of-netplan has something to say about the settings files,
 // and the Network tab in Settings has an amber dot. The icons are one touch target, sized to
 // those showing, that opens Settings at the Network tab.
@@ -1054,7 +1073,10 @@ static void update_net(lv_timer_t *t) {
 		lv_obj_add_flag(net_eth, LV_OBJ_FLAG_HIDDEN);
 	}
 	// (a scan brings the card up for a few seconds: that isn't Wi-Fi being on)
-	if (n.wifi_present && n.wifi_enabled && !(wifi_scanning && !wifi_now.saved[0])) {
+	if (n.wifi_ap) { // sharing the wired network: the access point's sign instead of the bars
+		lv_image_set_src(net_wifi, &ap_img[n.wifi_ap_on]);
+		lv_obj_remove_flag(net_wifi, LV_OBJ_FLAG_HIDDEN);
+	} else if (n.wifi_present && n.wifi_enabled && !(wifi_scanning && !wifi_now.saved[0])) {
 		int level = 0;
 		if (n.wifi_ip[0]) level = n.wifi_dbm < 0 ? wifi_level(n.wifi_dbm) : 1; // as the list does
 		lv_image_set_src(net_wifi, &wifi_img[level]);
@@ -3639,11 +3661,16 @@ static lv_obj_t *list_page(lv_obj_t *scr) {
 #define WIFI_JOIN_WAIT_MS 45000    // how long joining may take before we say it hasn't worked
 #define WIFI_TROUBLE_AFTER_MS 6000 // ignore "trouble" this soon: it may be the old network's
 #define WIFI_RESCAN_MS 30000       // a list older than this is looked for again on opening
+#define AP_START_WAIT_MS 15000     // sharing turned on here: "Starting" this long before "Not sharing"
 
-enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_PLAYER, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD, ENTRY_OPTION };
+enum entry_mode { ENTRY_PASSWORD, ENTRY_OPEN_PASSWORD, ENTRY_NAME, ENTRY_SSH, ENTRY_DEVNAME, ENTRY_PLAYER, ENTRY_SHARE, ENTRY_SHARE_USER, ENTRY_SHARE_PASSWORD, ENTRY_OPTION, ENTRY_AP_NAME, ENTRY_AP_PASSWORD };
 static void open_entry(enum entry_mode mode, const char *ssid);
 
 static lv_obj_t *wifi_detail_label, *wifi_forget_btn;     // in Settings (and wifi_status_label)
+static lv_obj_t *wifi_choose_btn, *wifi_ap_btn, *wifi_ap_stop_btn; // ... and sharing the wired network
+static char ap_typed[WIFI_SSID_MAX + 1];                  // the name typed for it, while its password is
+static uint32_t ap_asked_at;                              // when it was turned on or off here (0: never)
+static int ap_want = -1;                                  // ... and which (1 on, 0 off), until the helper says so too
 static lv_obj_t *wifi_list, *wifi_note, *wifi_rescan;     // the Wi-Fi screen
 static struct wifi_net wifi_nets[WIFI_NETS_MAX];          // what the last scan found
 static int wifi_n;
@@ -3663,9 +3690,34 @@ static void set_text(lv_obj_t *l, const char *t) {
 static void wifi_show_status(void) {
 	if (!wifi_status_label) return;
 	const struct wifi_status *s = &wifi_now;
-	char t[200];
+	char t[400]; // (room for any name the helper sends, as the compiler counts it)
 	const char *st = s->state;
 	bool trying = st[0] && strcmp(st, "INACTIVE") && strcmp(st, "DISCONNECTED") && strcmp(st, "INTERFACE_DISABLED");
+	// Sharing the wired network instead (a card that can, and no Wi-Fi network set up, which
+	// would come first): how that's going, and the button that stops it
+	// (the setting, not hostapd: it carries on for a few seconds after sharing's turned off)
+	bool sharing = s->ap[0] && !s->saved[0] && s->ap_share;
+	show_if(wifi_choose_btn, !sharing);
+	show_if(wifi_ap_btn, s->ap[0] && !s->saved[0] && !sharing);
+	show_if(wifi_ap_stop_btn, sharing);
+	if (sharing) {
+		const char *a = s->ap;
+		bool waited = !ap_asked_at || lv_tick_elaps(ap_asked_at) > AP_START_WAIT_MS;
+		char d[40] = "";
+		if (!strcmp(a, "on")) {
+			snprintf(t, sizeof t, STR_WIFI_AP_SHARING_AS, s->ap_name);
+			if (s->ap_clients == 1) snprintf(d, sizeof d, STR_WIFI_AP_ONE_DEVICE);
+			else if (s->ap_clients > 1) snprintf(d, sizeof d, STR_WIFI_AP_DEVICES, s->ap_clients);
+		} else if (!strcmp(a, "nocable")) snprintf(t, sizeof t, STR_WIFI_AP_NO_CABLE);
+		else if (!strcmp(a, "nocard")) snprintf(t, sizeof t, STR_WIFI_AP_NO_CARD);
+		else if (!strcmp(a, "failed")) snprintf(t, sizeof t, STR_WIFI_AP_COULDNT, s->ap_name);
+		else if (!strcmp(a, "off") && waited) snprintf(t, sizeof t, STR_WIFI_AP_NOT_SHARING); // (the settings say why)
+		else snprintf(t, sizeof t, STR_WIFI_AP_STARTING, s->ap_name);
+		set_text(wifi_status_label, t);
+		set_text(wifi_detail_label, d);
+		lv_obj_add_flag(wifi_forget_btn, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
 	if (s->connected) snprintf(t, sizeof t, STR_WIFI_CONNECTED_TO, s->ssid);
 	else if (s->saved[0] && s->trouble) snprintf(t, sizeof t, STR_WIFI_CANT_CONNECT_TO, s->saved);
 	else if (s->saved[0] && (trying || wifi_watch)) snprintf(t, sizeof t, STR_WIFI_CONNECTING_TO, s->saved);
@@ -3735,6 +3787,19 @@ static void wifi_status_got(const struct wifi_status *s, const char *error, void
 	wifi_asking = false;
 	if (error) return; // no card, or no helper: leave what's shown
 	wifi_now = *s;
+	// Sharing just turned on or off here: an answer from before the helper wrote it says otherwise
+	// for a moment, so what was asked for stands until the helper agrees (or long enough has gone)
+	if (ap_want >= 0 && wifi_now.ap[0]) {
+		if (wifi_now.ap_share == (ap_want == 1) || lv_tick_elaps(ap_asked_at) > AP_START_WAIT_MS) ap_want = -1;
+		else {
+			wifi_now.ap_share = ap_want == 1;
+			snprintf(wifi_now.ap, sizeof wifi_now.ap, "%s", ap_want ? "starting" : "off");
+			if (ap_want == 1) { // (as typed: last time's name may be in the answer, or none)
+				snprintf(wifi_now.ap_name, sizeof wifi_now.ap_name, "%s", ap_typed);
+				wifi_now.ap_clients = 0;
+			}
+		}
+	}
 	wifi_show_status();
 	if (showing(page_wifi)) wifi_build_list();
 	wifi_watch_check();
@@ -3811,6 +3876,80 @@ static void wifi_forget_ask(lv_event_t *e) {
 	snprintf(t, sizeof t, STR_WIFI_FORGET_ASK, wifi_now.saved);
 	lv_obj_t *card = dialog_open(NULL, t, STR_WIFI_FORGET_ASK_NOTE, true);
 	dialog_button(card, STR_WIFI_FORGET, BUTTON_DANGER, wifi_forget_now, NULL);
+	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
+}
+
+/* ---- sharing the wired network over Wi-Fi (openframe-scripts' accesspoint) ---- */
+
+static void ap_set_done(const char *error, void *data) {
+	if (error) {
+		lv_obj_t *card = dialog_open(NULL, STR_WIFI_AP_COULDNT_SHARE, reason_text(error), true);
+		dialog_button(card, STR_COMMON_CLOSE, BUTTON_OTHER, dialog_cancel, NULL);
+		wifi_now.ap_share = false;
+		snprintf(wifi_now.ap, sizeof wifi_now.ap, "off");
+		ap_asked_at = 0;
+		ap_want = -1;
+		wifi_show_status(); // (and if the helper can't be asked either, it stays so)
+	}
+	wifi_refresh();
+}
+
+// Share it: the helper writes accesspoint.txt and has it applied; Settings follows how it goes
+static void ap_set_now(const char *name, const char *password) {
+	wifi_ap_set(name, password, ap_set_done, NULL);
+	wifi_now.ap_share = true; // until the helper says
+	snprintf(wifi_now.ap, sizeof wifi_now.ap, "starting");
+	snprintf(wifi_now.ap_name, sizeof wifi_now.ap_name, "%s", name);
+	wifi_now.ap_clients = 0;
+	ap_asked_at = lv_tick_get() | 1;
+	ap_want = 1;
+	show_page(page_settings);
+	settings_show_tab(TAB_NETWORK);
+	refresh_settings(NULL);
+	wifi_show_status();
+}
+
+static void wifi_ap_clicked(lv_event_t *e) {
+	char name[260], host[72];
+	if (wifi_now.ap_name[0]) snprintf(name, sizeof name, "%s", wifi_now.ap_name); // last time's
+	else sysinfo_name(name, sizeof name, host, sizeof host);                       // the OpenFrame's own
+	// (as long as the field takes, not part way through a character of a name written by hand)
+	size_t cut = WIFI_SSID_MAX;
+	while (cut > 0 && (name[cut] & 0xC0) == 0x80) cut--;
+	if (strlen(name) > WIFI_SSID_MAX) name[cut] = 0;
+	open_entry(ENTRY_AP_NAME, name);
+}
+
+static char ap_before_stop[sizeof wifi_now.ap]; // how sharing was going as Stop sharing was tapped
+
+static void ap_off_done(const char *error, void *data) {
+	if (error) {
+		lv_obj_t *card = dialog_open(NULL, STR_WIFI_AP_COULDNT_STOP, reason_text(error), true);
+		dialog_button(card, STR_COMMON_CLOSE, BUTTON_OTHER, dialog_cancel, NULL);
+		// still sharing, as before
+		wifi_now.ap_share = true;
+		snprintf(wifi_now.ap, sizeof wifi_now.ap, "%s", ap_before_stop);
+		ap_asked_at = 0;
+		ap_want = -1;
+		wifi_show_status();
+	} else show_toast(STR_WIFI_AP_STOPPED, 3000);
+	wifi_refresh();
+}
+
+static void wifi_ap_stop_now(lv_event_t *e) {
+	dialog_close();
+	snprintf(ap_before_stop, sizeof ap_before_stop, "%s", wifi_now.ap);
+	wifi_ap_off(ap_off_done, NULL);
+	wifi_now.ap_share = false; // until the helper says
+	snprintf(wifi_now.ap, sizeof wifi_now.ap, "off");
+	ap_asked_at = lv_tick_get() | 1;
+	ap_want = 0;
+	wifi_show_status();
+}
+
+static void wifi_ap_stop_ask(lv_event_t *e) {
+	lv_obj_t *card = dialog_open(NULL, STR_WIFI_AP_STOP_ASK, STR_WIFI_AP_STOP_ASK_NOTE, true);
+	dialog_button(card, STR_WIFI_AP_STOP, BUTTON_DANGER, wifi_ap_stop_now, NULL);
 	dialog_button(card, STR_COMMON_CANCEL, BUTTON_OTHER, dialog_cancel, NULL);
 }
 
@@ -4072,6 +4211,8 @@ static void entry_validate(void) {
 	}
 	if (entry_mode == ENTRY_SHARE_USER || entry_mode == ENTRY_SHARE_PASSWORD) ok = n <= 128; // none: a guest share
 	if (entry_mode == ENTRY_OPTION) ok = true; // (its length held by the field; none: the option's own default)
+	if (entry_mode == ENTRY_AP_NAME) ok = n >= 1 && n <= WIFI_SSID_MAX;
+	if (entry_mode == ENTRY_AP_PASSWORD) ok = n >= 8 && n <= 63; // WPA2, never open: the owner's network is on the other side
 	if (ok) lv_obj_remove_state(entry_go, LV_STATE_DISABLED);
 	else lv_obj_add_state(entry_go, LV_STATE_DISABLED);
 }
@@ -4122,6 +4263,7 @@ static void player_set_now(const char *name);
 static char share_addr[208], share_user[136];
 static void share_add_now(const char *password);
 static void svc_opt_save(const char *text);
+static void ap_set_now(const char *name, const char *password);
 static char entry_opt_label[64], entry_opt_hint[256]; // a service's typed option: its name, and the note under the field
 static bool entry_opt_name; // and whether it's a name (40 characters, as a name's shown everywhere), not text (120: a line of a program's own options, say)
 
@@ -4146,6 +4288,13 @@ static void entry_go_clicked(lv_event_t *e) {
 		return;
 	}
 	if (entry_mode == ENTRY_SHARE_PASSWORD) { share_add_now(lv_textarea_get_text(entry_ta)); return; }
+	// sharing the wired network: the name devices see, then its password
+	if (entry_mode == ENTRY_AP_NAME) {
+		snprintf(ap_typed, sizeof ap_typed, "%s", lv_textarea_get_text(entry_ta));
+		open_entry(ENTRY_AP_PASSWORD, ap_typed);
+		return;
+	}
+	if (entry_mode == ENTRY_AP_PASSWORD) { ap_set_now(ap_typed, lv_textarea_get_text(entry_ta)); return; }
 	if (entry_mode == ENTRY_SSH) ssh_set_now(lv_textarea_get_text(entry_ta));
 	else if (entry_mode == ENTRY_DEVNAME) name_set_now(lv_textarea_get_text(entry_ta));
 	else if (entry_mode == ENTRY_PLAYER) player_set_now(lv_textarea_get_text(entry_ta));
@@ -4170,6 +4319,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	else if (mode == ENTRY_SHARE) snprintf(t, sizeof t, STR_ENTRY_SHARE);
 	else if (mode == ENTRY_SHARE_USER) snprintf(t, sizeof t, STR_ENTRY_SHARE_USER);
 	else if (mode == ENTRY_OPTION) snprintf(t, sizeof t, "%s", entry_opt_label);
+	else if (mode == ENTRY_AP_NAME) snprintf(t, sizeof t, STR_ENTRY_AP_NAME);
 	else snprintf(t, sizeof t, STR_ENTRY_PASSWORD_FOR, ssid);
 	lv_label_set_text(entry_title, t);
 	lv_label_set_text(entry_hint, mode == ENTRY_NAME ? STR_ENTRY_NETWORK_NAME_HINT
@@ -4181,13 +4331,16 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 				      : mode == ENTRY_SHARE_USER ? STR_ENTRY_SHARE_USER_HINT
 				      : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_SHARE_PASSWORD_HINT
 				      : mode == ENTRY_OPTION ? entry_opt_hint
+				      : mode == ENTRY_AP_NAME ? STR_ENTRY_AP_NAME_HINT
+				      : mode == ENTRY_AP_PASSWORD ? STR_ENTRY_AP_PASSWORD_HINT
 								    : STR_ENTRY_PASSWORD_HINT);
-	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_OPTION; // what's typed is shown
-	lv_label_set_text(lv_obj_get_child(entry_go, 0), mode == ENTRY_NAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER ? STR_ENTRY_NEXT
+	bool plain = mode == ENTRY_NAME || mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_OPTION || mode == ENTRY_AP_NAME; // what's typed is shown
+	lv_label_set_text(lv_obj_get_child(entry_go, 0), mode == ENTRY_NAME || mode == ENTRY_SHARE || mode == ENTRY_SHARE_USER || mode == ENTRY_AP_NAME ? STR_ENTRY_NEXT
+							 : mode == ENTRY_AP_PASSWORD ? STR_WIFI_AP_SHARE
 							 : mode == ENTRY_SSH ? STR_ENTRY_SET
 							 : mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_OPTION ? STR_COMMON_SAVE
 							 : mode == ENTRY_SHARE_PASSWORD ? STR_ENTRY_ADD : STR_WIFI_CONNECT);
-	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME ? WIFI_SSID_MAX : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? (entry_opt_name ? 40 : 120) : mode >= ENTRY_SHARE_USER ? 128 : 64);
+	lv_textarea_set_max_length(entry_ta, mode == ENTRY_NAME || mode == ENTRY_AP_NAME ? WIFI_SSID_MAX : mode == ENTRY_AP_PASSWORD ? 63 : mode == ENTRY_SHARE ? 200 : mode == ENTRY_OPTION ? (entry_opt_name ? 40 : 120) : mode >= ENTRY_SHARE_USER ? 128 : 64);
 	lv_textarea_set_password_mode(entry_ta, !plain);
 	if (plain) lv_obj_add_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
 	else lv_obj_remove_flag(entry_eye, LV_OBJ_FLAG_HIDDEN);
@@ -4206,7 +4359,7 @@ static void open_entry(enum entry_mode mode, const char *ssid) {
 	show_page(page_entry);
 	if (from_settings) lv_label_set_text(bar_title, STR_TITLE_SETTINGS);
 	entry_clear();
-	if (mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_OPTION) lv_textarea_set_text(entry_ta, ssid); // what it is now, to change
+	if (mode == ENTRY_DEVNAME || mode == ENTRY_PLAYER || mode == ENTRY_OPTION || mode == ENTRY_AP_NAME) lv_textarea_set_text(entry_ta, ssid); // what it is now, to change
 	entry_validate();
 }
 
@@ -6686,7 +6839,12 @@ static void build_settings(lv_obj_t *scr) {
 		lv_obj_set_style_text_color(wifi_detail_label, lv_color_hex(C_DIM), 0);
 		net_row_pressable(r, NETINFO_WIFI);
 		lv_obj_t *br = button_row(pn);
-		button(br, LV_SYMBOL_WIFI "  " STR_WIFI_CHOOSE, BUTTON_MAIN, wifi_choose_clicked, NULL);
+		wifi_choose_btn = button(br, LV_SYMBOL_WIFI "  " STR_WIFI_CHOOSE, BUTTON_MAIN, wifi_choose_clicked, NULL);
+		// sharing the wired network instead: offered while no network is set up (wifi_show_status)
+		wifi_ap_btn = button(br, STR_WIFI_AP_SET_UP, BUTTON_OTHER, wifi_ap_clicked, NULL);
+		lv_obj_add_flag(wifi_ap_btn, LV_OBJ_FLAG_HIDDEN);
+		wifi_ap_stop_btn = button(br, STR_WIFI_AP_STOP, BUTTON_OTHER, wifi_ap_stop_ask, NULL);
+		lv_obj_add_flag(wifi_ap_stop_btn, LV_OBJ_FLAG_HIDDEN);
 		wifi_forget_btn = button(br, STR_WIFI_FORGET, BUTTON_OTHER, wifi_forget_ask, NULL);
 		lv_obj_add_flag(wifi_forget_btn, LV_OBJ_FLAG_HIDDEN);
 	}
