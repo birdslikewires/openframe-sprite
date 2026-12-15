@@ -416,4 +416,23 @@ void wifi_join(const char *ssid, const char *password, wifi_done_cb cb, void *da
 void wifi_forget(wifi_done_cb cb, void *data);
 void wifi_ap_set(const char *name, const char *password, wifi_done_cb cb, void *data); // share the wired network
 void wifi_ap_off(wifi_done_cb cb, void *data);
+// The access point in detail, and the devices joined to it, for the Wi-Fi details page
+#define AP_DEVICES_MAX 16 // (as many as it lets join)
+struct ap_device {
+	char mac[18];
+	char ip[16];      // as it said (DHCP, ARP, mDNS), if it has yet
+	char name[64];    // the name it gave itself, if any
+	int dbm;          // its signal, as we hear it (0 if not known)
+	int seconds;      // how long it's been joined
+};
+struct ap_info {
+	char state[12];                     // as wifi_status's ap
+	bool share;                         // ... and its ap_share
+	char name[WIFI_SSID_MAX * 4 + 1];
+	int channel;                        // 0 until it's chosen
+	int n;
+	struct ap_device dev[AP_DEVICES_MAX];
+};
+typedef void (*ap_info_cb)(const struct ap_info *a, const char *error, void *data);
+void wifi_ap_info(ap_info_cb cb, void *data);
 int wifi_level(int dbm);                          // 1-4 bars

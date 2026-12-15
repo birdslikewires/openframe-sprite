@@ -61,7 +61,8 @@ deps=$(cd "$work/deb" && dpkg-shlibdeps -O --ignore-missing-info -l"$pkg$P/lib/$
 # Not linked, but needed: Xwayland runs xkbcomp on the keymap; SDL loads its X11 and ALSA
 # libraries when an app starts it; and the helper and settings use the OpenFrame scripts
 # (bootrw, of-backlight).
-# openframe-scripts from the version with of-audio's holder= lines, found quickly (apps
+# openframe-scripts from the version with the access point (/usr/lib/openframe/accesspoint, 26.12.66),
+# after the one with of-audio's holder= lines, found quickly (apps
 # restarted as the sound output changes), after of-audio (the Audio tab), of-backlight resume
 # <min> <max> (the brightness slider let go), name-settings (the name, on the About tab),
 # of-backlight show and set, of-update set-time, of-backlight sleep and wake (display sleep,
@@ -73,7 +74,7 @@ deps=$(cd "$work/deb" && dpkg-shlibdeps -O --ignore-missing-info -l"$pkg$P/lib/$
 # promoted in. Raise it when Sprite starts to need something newer from it.
 # openframe-sprite-support: the scripts only Sprite uses (of-update, the media and music
 # folders, of-reset, the boot splash, the apps repository), built from openframe-linux.
-deps="$deps, x11-xkb-utils, xkb-data, libx11-6, libxext6, libxcursor1, libxfixes3, libxi6, libxrandr2, libxss1, libasound2t64, openframe-scripts (>= 26.12.63), openframe-sprite-support, curl, iproute2"
+deps="$deps, x11-xkb-utils, xkb-data, libx11-6, libxext6, libxcursor1, libxfixes3, libxi6, libxrandr2, libxss1, libasound2t64, openframe-scripts (>= 26.12.66), openframe-sprite-support, curl, iproute2"
 
 size=$(du -sk "$pkg/opt" "$pkg/usr" | awk '{ s += $1 } END { print s }')
 cat > "$pkg/DEBIAN/control" <<CONTROL

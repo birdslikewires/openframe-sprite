@@ -283,6 +283,51 @@ void wifi_ap_off(wifi_done_cb cb, void *data) {
 	helper_request("ap-off\n", change_done, c);
 }
 
+/* ---- the access point in detail ---- */
+
+struct ap_info_ctx { ap_info_cb cb; void *data; };
+
+static void ap_info_done(char *reply, void *p) {
+	struct ap_info_ctx c = *(struct ap_info_ctx *)p;
+	free(p);
+	const char *st = helper_reply_status(reply);
+	struct ap_info a;
+	memset(&a, 0, sizeof a); // (padding too: Settings compares answers byte for byte)
+	if (!strcmp(st, "ok")) {
+		char *save = NULL;
+		for (char *line = strtok_r(reply, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+			char *v = strchr(line, '=');
+			if (!v) continue;
+			*v++ = 0;
+			if (!strcmp(line, "ap")) snprintf(a.state, sizeof a.state, "%s", v);
+			else if (!strcmp(line, "ap_name")) snprintf(a.name, sizeof a.name, "%s", v);
+			else if (!strcmp(line, "ap_channel")) a.channel = atoi(v);
+			else if (!strcmp(line, "ap_share")) a.share = !strcmp(v, "yes");
+			else if (!strcmp(line, "device") && a.n < AP_DEVICES_MAX) {
+				// MAC, address, name, signal, seconds: tab-separated, any but the MAC empty
+				struct ap_device *d = &a.dev[a.n];
+				char *f[5] = { 0 };
+				for (int i = 0; i < 5; i++) f[i] = strsep(&v, "\t");
+				if (!f[0] || !f[0][0]) continue;
+				snprintf(d->mac, sizeof d->mac, "%s", f[0]);
+				if (f[1]) snprintf(d->ip, sizeof d->ip, "%s", f[1]);
+				if (f[2]) snprintf(d->name, sizeof d->name, "%s", f[2]);
+				if (f[3]) d->dbm = atoi(f[3]);
+				if (f[4]) d->seconds = atoi(f[4]);
+				a.n++;
+			}
+		}
+	}
+	c.cb(&a, strcmp(st, "ok") ? st : NULL, c.data);
+}
+
+void wifi_ap_info(ap_info_cb cb, void *data) {
+	struct ap_info_ctx *c = malloc(sizeof *c);
+	if (!c) return;
+	*c = (struct ap_info_ctx){ cb, data };
+	helper_request("ap-info\n", ap_info_done, c);
+}
+
 void wifi_forget(wifi_done_cb cb, void *data) {
 	struct done_ctx *c = malloc(sizeof *c);
 	if (!c) return;

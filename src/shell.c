@@ -837,12 +837,45 @@ static int wifi_part(double x, double y) {
 	return 0;
 }
 
-// Sharing the wired network over Wi-Fi (an access point): a dot sending out two arcs either side
+// How far a point is from the line a-b (its ends included)
+static double seg_dist(double px, double py, double ax, double ay, double bx, double by) {
+	double vx = bx - ax, vy = by - ay, l = vx * vx + vy * vy;
+	double t = l > 0 ? ((px - ax) * vx + (py - ay) * vy) / l : 0;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	double qx = ax + t * vx - px, qy = ay + t * vy - py;
+	return sqrt(qx * qx + qy * qy);
+}
+
+// Sharing the wired network over Wi-Fi (an access point): Lucide's house-wifi, a house with
+// Wi-Fi's dot and two arcs inside, drawn from its outlines on Lucide's 24-unit grid with round
+// ends. Its strokes are 2 px, as the other icons' are (Lucide's 2 units would be 1.7 px here).
 static bool ap_shape(double x, double y) {
-	double dx = x - 10, dy = y - 10.5, r = sqrt(dx * dx + dy * dy);
-	if (r <= 2.1) return true;
-	if (fabs(dy) > fabs(dx)) return false; // within 45 degrees of straight out, left and right
-	return (r >= 4.6 && r <= 6.4) || (r >= 7.9 && r <= 9.7);
+	const double hw = 1.2; // half a stroke, in Lucide's units
+	double u = x * 24 / NET_ICON, v = y * 24 / NET_ICON;
+	// The house: a pentagon with its corners rounded by 2, so its outline is everywhere 2 out
+	// from the pentagon through those corners' centres (in Lucide's path).
+	static const double house[5][2] = { { 5, 10 }, { 12, 4 }, { 19, 10 }, { 19, 19 }, { 5, 19 } };
+	double d = 1e9;
+	bool inside = true;
+	for (int i = 0; i < 5; i++) {
+		const double *a = house[i], *b = house[(i + 1) % 5];
+		d = fmin(d, seg_dist(u, v, a[0], a[1], b[0], b[1]));
+		if ((b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]) < 0) inside = false;
+	}
+	if (fabs((inside ? -d : d) - 2) <= hw) return true;
+	// Wi-Fi: the dot, and arcs of 4 and 8 around it, 38.7 degrees either side of straight up
+	double dx = u - 12, dy = 17 - v, r = sqrt(dx * dx + dy * dy);
+	if (r <= hw) return true;
+	const double half = 38.7 * M_PI / 180;
+	for (double ar = 4; ar <= 8; ar += 4) {
+		if (dy > 0 && atan2(fabs(dx), dy) <= half) {
+			if (fabs(r - ar) <= hw) return true;
+		} else if (seg_dist(u, v, 12 - ar * sin(half), 17 - ar * cos(half), 12 - ar * sin(half), 17 - ar * cos(half)) <= hw ||
+		           seg_dist(u, v, 12 + ar * sin(half), 17 - ar * cos(half), 12 + ar * sin(half), 17 - ar * cos(half)) <= hw) {
+			return true; // its round ends
+		}
+	}
+	return false;
 }
 
 // Updates waiting: an arrow down into a tray ("download")
@@ -997,7 +1030,8 @@ static void make_net_icons(void) {
 
 // Ethernet shows while a cable is connected, faint until it has an address. Wi-Fi shows unless
 // it's switched off or missing: bars by signal, all faint while not connected. While it shares the
-// wired network (an access point) it's a dot with arcs either side, faint until it's on the air. An amber
+// wired network (an access point) it's a house with Wi-Fi in it, faint until it's on the air, and
+// faint from Share or Stop sharing being tapped (gone once it's stopped). An amber
 // warning shows left of them while of-netplan has something to say about the settings files,
 // and the Network tab in Settings has an amber dot. The icons are one touch target, sized to
 // those showing, that opens Settings at the Network tab.
@@ -1063,9 +1097,32 @@ static void update_waiting(int *pending, bool *failed) {
 
 static void bar_vol_place(void);
 
+// Share or Stop sharing just tapped: the bar's sign is faint at once (AP_BAR_STARTING shows it
+// before the access point has a state to say; AP_BAR_STOPPING keeps it faint until it's gone),
+// and the bar looks every second, not every 5, until it's settled.
+enum { AP_BAR_AS_IS, AP_BAR_STARTING, AP_BAR_STOPPING };
+static int ap_bar = AP_BAR_AS_IS;
+static uint32_t ap_bar_at;
+static lv_timer_t *ap_bar_timer;
+static void update_net(lv_timer_t *t);
+
+static void ap_bar_set(int how) {
+	ap_bar = how;
+	ap_bar_at = lv_tick_get();
+	if (how != AP_BAR_AS_IS && !ap_bar_timer) ap_bar_timer = lv_timer_create(update_net, 1000, NULL);
+	update_net(NULL);
+}
+
 static void update_net(lv_timer_t *t) {
 	struct sprite_net n;
 	sysinfo_net(&n);
+	// (a start that never got going, after a minute: the bar as it is)
+	if (ap_bar == AP_BAR_STARTING && (n.wifi_ap || lv_tick_elaps(ap_bar_at) > 60000)) ap_bar = AP_BAR_AS_IS;
+	if (ap_bar == AP_BAR_STOPPING && (!n.wifi_ap || lv_tick_elaps(ap_bar_at) > 60000)) ap_bar = AP_BAR_AS_IS;
+	if (ap_bar == AP_BAR_AS_IS && ap_bar_timer) {
+		lv_timer_delete(ap_bar_timer);
+		ap_bar_timer = NULL;
+	}
 	if (n.eth_up) {
 		lv_obj_remove_flag(net_eth, LV_OBJ_FLAG_HIDDEN);
 		lv_obj_set_style_image_opa(net_eth, n.eth_ip[0] ? LV_OPA_COVER : LV_OPA_40, 0);
@@ -1073,8 +1130,8 @@ static void update_net(lv_timer_t *t) {
 		lv_obj_add_flag(net_eth, LV_OBJ_FLAG_HIDDEN);
 	}
 	// (a scan brings the card up for a few seconds: that isn't Wi-Fi being on)
-	if (n.wifi_ap) { // sharing the wired network: the access point's sign instead of the bars
-		lv_image_set_src(net_wifi, &ap_img[n.wifi_ap_on]);
+	if (n.wifi_ap || ap_bar == AP_BAR_STARTING) { // sharing the wired network: the access point's sign instead of the bars
+		lv_image_set_src(net_wifi, &ap_img[n.wifi_ap_on && ap_bar == AP_BAR_AS_IS]);
 		lv_obj_remove_flag(net_wifi, LV_OBJ_FLAG_HIDDEN);
 	} else if (n.wifi_present && n.wifi_enabled && !(wifi_scanning && !wifi_now.saved[0])) {
 		int level = 0;
@@ -3800,6 +3857,8 @@ static void wifi_status_got(const struct wifi_status *s, const char *error, void
 			}
 		}
 	}
+	// (a start that isn't happening, as the helper says now it's settled: the bar as it is)
+	if (ap_bar == AP_BAR_STARTING && ap_want < 0 && !wifi_now.ap_share) ap_bar_set(AP_BAR_AS_IS);
 	wifi_show_status();
 	if (showing(page_wifi)) wifi_build_list();
 	wifi_watch_check();
@@ -3889,6 +3948,7 @@ static void ap_set_done(const char *error, void *data) {
 		snprintf(wifi_now.ap, sizeof wifi_now.ap, "off");
 		ap_asked_at = 0;
 		ap_want = -1;
+		ap_bar_set(AP_BAR_AS_IS);
 		wifi_show_status(); // (and if the helper can't be asked either, it stays so)
 	}
 	wifi_refresh();
@@ -3903,6 +3963,7 @@ static void ap_set_now(const char *name, const char *password) {
 	wifi_now.ap_clients = 0;
 	ap_asked_at = lv_tick_get() | 1;
 	ap_want = 1;
+	ap_bar_set(AP_BAR_STARTING);
 	show_page(page_settings);
 	settings_show_tab(TAB_NETWORK);
 	refresh_settings(NULL);
@@ -3914,9 +3975,11 @@ static void wifi_ap_clicked(lv_event_t *e) {
 	if (wifi_now.ap_name[0]) snprintf(name, sizeof name, "%s", wifi_now.ap_name); // last time's
 	else sysinfo_name(name, sizeof name, host, sizeof host);                       // the OpenFrame's own
 	// (as long as the field takes, not part way through a character of a name written by hand)
-	size_t cut = WIFI_SSID_MAX;
-	while (cut > 0 && (name[cut] & 0xC0) == 0x80) cut--;
-	if (strlen(name) > WIFI_SSID_MAX) name[cut] = 0;
+	if (strlen(name) > WIFI_SSID_MAX) {
+		size_t cut = WIFI_SSID_MAX;
+		while (cut > 0 && (name[cut] & 0xC0) == 0x80) cut--;
+		name[cut] = 0;
+	}
 	open_entry(ENTRY_AP_NAME, name);
 }
 
@@ -3931,6 +3994,7 @@ static void ap_off_done(const char *error, void *data) {
 		snprintf(wifi_now.ap, sizeof wifi_now.ap, "%s", ap_before_stop);
 		ap_asked_at = 0;
 		ap_want = -1;
+		ap_bar_set(AP_BAR_AS_IS);
 		wifi_show_status();
 	} else show_toast(STR_WIFI_AP_STOPPED, 3000);
 	wifi_refresh();
@@ -3944,6 +4008,7 @@ static void wifi_ap_stop_now(lv_event_t *e) {
 	snprintf(wifi_now.ap, sizeof wifi_now.ap, "off");
 	ap_asked_at = lv_tick_get() | 1;
 	ap_want = 0;
+	ap_bar_set(AP_BAR_STOPPING);
 	wifi_show_status();
 }
 
@@ -4475,7 +4540,13 @@ static void eth_show(void) {
 
 #define PANEL_TEXT_W (SPRITE_W - RAIL_W - (CONTENT_X - 8) - CONTENT_X) // a Settings panel's content
 static lv_obj_t *net_notes_label, *netinfo_body;
-static char netinfo_shown[sizeof(struct sprite_netinfo)];
+static struct {
+	struct sprite_netinfo ni;
+	bool ap;          // the Wi-Fi page, while it shares the wired network: the access point's
+	struct ap_info a; // ... as the helper last said (seconds to the minute shown)
+} netinfo_shown;
+static struct ap_info ap_info_now; // the helper's last answer, while the page shows the access point
+static bool ap_info_asking;
 
 static void netinfo_open(lv_event_t *e);
 
@@ -4531,8 +4602,8 @@ static void net_notes_show(void) {
 	}
 }
 
-// One line of the details: a name, dimmed, then its value.
-static void info_row(lv_obj_t *parent, const char *name, const char *value) {
+// One line of the details: a name, dimmed, then its value. Returns the name's label.
+static lv_obj_t *info_row(lv_obj_t *parent, const char *name, const char *value) {
 	lv_obj_t *r = lv_obj_create(parent);
 	lv_obj_remove_style_all(r);
 	lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
@@ -4547,6 +4618,7 @@ static void info_row(lv_obj_t *parent, const char *name, const char *value) {
 	lv_label_set_text(v, value);
 	lv_obj_set_flex_grow(v, 1);
 	lv_obj_set_style_text_color(v, lv_color_hex(C_TEXT), 0);
+	return k;
 }
 
 static void netif_rows(lv_obj_t *p, const struct sprite_netif *nif, const char *file) {
@@ -4563,15 +4635,107 @@ static void netif_rows(lv_obj_t *p, const struct sprite_netif *nif, const char *
 	if (nif->mac[0]) info_row(p, STR_NET_MAC, nif->mac);
 }
 
-// The page again, if anything on it has changed.
+static void netinfo_draw(void);
+
+static void ap_info_got(const struct ap_info *a, const char *error, void *data) {
+	ap_info_asking = false;
+	if (error) return; // (the access point as it was last)
+	ap_info_now = *a;
+	// (Settings doesn't ask for wifi-status while this page shows: sharing turned off meanwhile,
+	// or never started, is seen here, unless what was just asked for still stands)
+	if (ap_want < 0 && wifi_now.ap[0]) {
+		wifi_now.ap_share = a->share;
+		snprintf(wifi_now.ap, sizeof wifi_now.ap, "%s", a->state);
+	}
+	if (showing(page_netinfo)) netinfo_draw(); // (not netinfo_show, which would ask again at once)
+}
+
+// How long a device has been joined, as About says how long we've been running
+static void joined_for(char *t, size_t size, int secs) {
+	int mins = secs / 60 % 60, hours = secs / 3600 % 24, days = secs / 86400;
+	if (days > 1) snprintf(t, size, STR_ABOUT_UP_DAYS, days, hours);
+	else if (days == 1) snprintf(t, size, STR_ABOUT_UP_DAY, hours);
+	else if (hours) snprintf(t, size, STR_ABOUT_UP_HOURS, hours, mins);
+	else snprintf(t, size, STR_ABOUT_UP_MINUTES, mins);
+}
+
+// The access point, while the Wi-Fi card shares the wired network: what it's called, how it's
+// going, and the devices joined, each by the name it gave itself (or its address), with its
+// address, its signal and how long it's been joined.
+static void netinfo_ap(lv_obj_t *p, const struct sprite_netinfo *ni) {
+	const struct ap_info *a = &ap_info_now;
+	char t[200], when[40];
+	section(p, STR_NET_HEAD_AP);
+	info_row(p, STR_NET_NAME, a->name[0] ? a->name : wifi_now.ap_name);
+	const char *st = a->state[0] ? a->state : wifi_now.ap;
+	info_row(p, STR_NET_AP_STATUS, !strcmp(st, "on") ? STR_NET_AP_SHARING : !strcmp(st, "nocable") ? STR_WIFI_AP_NO_CABLE :
+	         !strcmp(st, "nocard") ? STR_WIFI_AP_NO_CARD : !strcmp(st, "failed") ? STR_NET_AP_FAILED :
+	         !strcmp(st, "off") ? STR_WIFI_AP_NOT_SHARING : STR_NET_AP_STARTING);
+	info_row(p, STR_NET_AP_SECURITY, STR_NET_AP_WPA2);
+	if (a->channel > 0) {
+		snprintf(t, sizeof t, "%d", a->channel);
+		info_row(p, STR_NET_AP_CHANNEL, t);
+	}
+	if (ni->wifi.mac[0]) info_row(p, STR_NET_MAC, ni->wifi.mac);
+	section(p, STR_NET_HEAD_AP_DEVICES);
+	if (!a->n && a->state[0]) info_row(p, STR_NET_AP_NO_DEVICES, ""); // (once the helper has said)
+	static const char *strength[] = { "", STR_ABOUT_SIGNAL_WEAK, STR_ABOUT_SIGNAL_FAIR, STR_ABOUT_SIGNAL_GOOD, STR_ABOUT_SIGNAL_EXCELLENT };
+	for (int i = 0; i < a->n; i++) {
+		const struct ap_device *d = &a->dev[i];
+		const char *who = d->name[0] ? d->name : d->ip[0] ? d->ip : d->mac;
+		size_t at = 0;
+		t[0] = 0;
+		if (d->name[0] && d->ip[0]) at = (size_t)snprintf(t, sizeof t, "%s\n", d->ip);
+		if (d->dbm < 0 && at < sizeof t) {
+			const char *w = strength[wifi_level(d->dbm)];
+			char word[24];
+			snprintf(word, sizeof word, "%s", w);
+			word[0] = (char)toupper((unsigned char)word[0]);
+			joined_for(when, sizeof when, d->seconds);
+			if (d->seconds < 60) snprintf(t + at, sizeof t - at, STR_NET_AP_DEVICE_LINK_NEW, word, d->dbm);
+			else snprintf(t + at, sizeof t - at, STR_NET_AP_DEVICE_LINK, word, d->dbm, when);
+		}
+		// (a device's name on one line, cut short with dots if it's long)
+		lv_obj_t *k = info_row(p, who, t);
+		lv_label_set_long_mode(k, LV_LABEL_LONG_DOT);
+		lv_obj_set_height(k, lv_font_get_line_height(lv_obj_get_style_text_font(k, 0)));
+	}
+}
+
+// The Wi-Fi page while it shares the wired network: the access point's, from the helper
+static bool netinfo_is_ap(void) {
+	return netinfo_kind == NETINFO_WIFI && wifi_now.ap[0] && wifi_now.ap_share && !wifi_now.saved[0];
+}
+
+// The page again, as Settings' refresh comes round (every 3 s): the access point asked after
+// (its answer draws the page again, if it's changed), and the page drawn if anything has.
 static void netinfo_show(void) {
+	if (netinfo_is_ap() && !ap_info_asking) {
+		ap_info_asking = true;
+		wifi_ap_info(ap_info_got, NULL);
+	}
+	netinfo_draw();
+}
+
+static void netinfo_draw(void) {
 	struct sprite_netinfo ni;
 	sysinfo_netinfo(&ni);
-	if (!memcmp(&ni, netinfo_shown, sizeof ni)) return;
-	memcpy(netinfo_shown, &ni, sizeof ni);
+	bool wifi = netinfo_kind == NETINFO_WIFI;
+	bool ap = netinfo_is_ap();
+	// (what's shown, to the minute and to 5 dB, so a signal's jitter doesn't redraw it every time)
+	struct ap_info shown_a;
+	memset(&shown_a, 0, sizeof shown_a);
+	if (ap) memcpy(&shown_a, &ap_info_now, sizeof shown_a);
+	for (int i = 0; i < shown_a.n; i++) {
+		shown_a.dev[i].seconds = shown_a.dev[i].seconds < 60 ? 0 : shown_a.dev[i].seconds / 60;
+		shown_a.dev[i].dbm /= 5;
+	}
+	if (!memcmp(&ni, &netinfo_shown.ni, sizeof ni) && ap == netinfo_shown.ap && !memcmp(&shown_a, &netinfo_shown.a, sizeof shown_a)) return;
+	netinfo_shown.ni = ni;
+	netinfo_shown.ap = ap;
+	netinfo_shown.a = shown_a;
 	lv_obj_t *p = netinfo_body;
 	lv_obj_clean(p);
-	bool wifi = netinfo_kind == NETINFO_WIFI;
 	// of-netplan's notes about this interface ("Wi-Fi: ...", "Ethernet: ..."), and those
 	// about neither (network.yaml's)
 	char notes[sizeof ni.notes] = "", *save = NULL;
@@ -4587,6 +4751,12 @@ static void netinfo_show(void) {
 		lv_obj_set_width(l, LV_PCT(100));
 		lv_obj_set_style_text_color(l, lv_color_hex(C_WARN), 0);
 	}
+	if (ap) {
+		netinfo_ap(p, &ni);
+		section(p, STR_NET_HEAD_THIS);
+		info_row(p, STR_NET_NAME, ni.host[0] ? ni.host : STR_COMMON_NONE);
+		return;
+	}
 	section(p, wifi ? STR_NET_HEAD_WIFI : STR_NET_HEAD_ETHERNET);
 	netif_rows(p, wifi ? &ni.wifi : &ni.eth, wifi ? "wifi.txt" : "ethernet.txt");
 	section(p, STR_NET_HEAD_DNS);
@@ -4598,7 +4768,8 @@ static void netinfo_show(void) {
 
 static void netinfo_open(lv_event_t *e) {
 	netinfo_kind = (int)(intptr_t)lv_event_get_user_data(e);
-	memset(netinfo_shown, 0, sizeof netinfo_shown);
+	memset(&netinfo_shown, 0, sizeof netinfo_shown);
+	memset(&ap_info_now, 0, sizeof ap_info_now); // (asked for afresh: nothing of a visit before)
 	netinfo_show();
 	show_page(page_netinfo);
 	lv_obj_scroll_to_y(page_netinfo, 0, LV_ANIM_OFF);

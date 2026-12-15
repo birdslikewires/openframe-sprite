@@ -13,6 +13,7 @@
 ##    wifi-forget           empty name= and password= in settings/wifi.txt, and apply that
 ##    ap-set                share the wired network over Wi-Fi: the request line, then a line with the name devices see (1 to 32 characters) and a line with the password (8 to 63 printable characters: WPA2, never open). Into settings/accesspoint.txt, as share=yes, name= and password=, and of-netplan applies it. Only while no Wi-Fi network is set up (helper.ap_wifi_set otherwise), as the card can't do both
 ##    ap-off                stop sharing: share=no in settings/accesspoint.txt, and its password emptied (the name's kept, to offer next time), and apply that
+##    ap-info               the access point, for Settings' details: ap= and ap_share= (as in wifi-status), ap_name=, ap_channel=, then a device= line for each device joined (MAC, address, name, signal in dBm and seconds joined, tab-separated)
 ##    app-start <id> [:N] [saver] [reopened]  start an app in a sandbox (see Apps below), with X display :N for an X11 app, as the screensaver with saver, and with reopened when it's been closed to be opened again at once (for a change of sound output, or of its options), which it's told as SPRITE_REOPENED=1, to carry on as it was: answers "pid <main pid>", then "ok"
 ##    app-stop <id>         stop an app: SIGTERM to all its processes, SIGKILL 2 s later
 ##    app-saver <id> on|off  tell a running app with screensaver.args= that it's become the screensaver (SIGUSR1), or stopped being it (SIGUSR2)
@@ -999,9 +1000,12 @@ case "$CMD" in
 		# (a scan would take the card from the access point, and the devices on it). Sharing just turned off, it stops in a moment, as of-netplan applies that: a scan asked for straight after waits for it.
 		if systemctl -q is-active of-accesspoint.service 2>/dev/null; then
 			ap_share_on && answer "error: helper.ap_sharing"
-			# (and for of-netplan to have finished with the card: a scan while it applies finds nothing)
-			for _ in $(seq 40); do systemctl -q is-active of-accesspoint.service of-netplan.service 2>/dev/null || break; sleep 0.5; done
+			for _ in $(seq 30); do systemctl -q is-active of-accesspoint.service 2>/dev/null || break; sleep 0.5; done
 			systemctl -q is-active of-accesspoint.service 2>/dev/null && answer "error: helper.ap_sharing"
+		fi
+		# ... and for of-netplan to have finished with the card (sharing stopped, or anything else it's applying): a scan while it applies finds nothing
+		if systemctl -q is-active of-netplan.service 2>/dev/null; then
+			for _ in $(seq 40); do systemctl -q is-active of-netplan.service 2>/dev/null || break; sleep 0.5; done
 			sleep 1
 		fi
 		CTRL="$WPACTRL"
@@ -1081,6 +1085,13 @@ case "$CMD" in
 		net_lock
 		txt_write "$APTXT" "$APTEMPLATE" share no password ""
 		netplan_start
+		answer ok
+		;;
+	ap-info)
+		[ -x "$ACCESSPOINT" ] || answer "error: helper.ap_card"
+		"$ACCESSPOINT" status | sed -n 's/^state=/ap=/p; s/^name=/ap_name=/p; s/^channel=/ap_channel=/p'
+		ap_share_on && echo "ap_share=yes"
+		"$ACCESSPOINT" devices
 		answer ok
 		;;
 	wifi-forget)

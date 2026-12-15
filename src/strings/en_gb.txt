@@ -508,6 +508,27 @@ net.head.this = THIS OPENFRAME
 # A detail
 net.name = Name
 
+## Network: details of the access point (sharing the wired network over Wi-Fi)
+
+# Heading
+net.head.ap = ACCESS POINT
+# A detail, then its values
+net.ap.status = Status
+net.ap.sharing = Sharing
+net.ap.starting = Starting...
+net.ap.failed = Couldn't start
+# A detail, and its value
+net.ap.security = Security
+net.ap.wpa2 = WPA2, with a password
+# A detail
+net.ap.channel = Channel
+# Heading, then what shows under it when there are none
+net.head.ap_devices = DEVICES JOINED
+net.ap.no_devices = None yet
+# A device's signal and how long it's been joined. %s is a word from about.signal (weak, fair, good, excellent), %d the signal in dBm, the last %s how long, as in about.up
+net.ap.device_link = %s signal (%d dBm), joined %s ago
+net.ap.device_link_new = %s signal (%d dBm), just joined
+
 ## Remote access (SSH)
 
 # Heading
