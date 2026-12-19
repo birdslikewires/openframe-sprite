@@ -524,31 +524,10 @@ static char stream_kind(const char *fmt, int *dsd_bits) {
 	return 0;
 }
 
-bool audio_dac_info(const char *card, struct audio_dac *d) {
-	memset(d, 0, sizeof *d);
-	char line[1024], want[40], path[96]; // (a Rates line can be long: a DAC listing every rate to 768 kHz)
-	snprintf(want, sizeof want, "[%s", card);
-	FILE *f = fopen("/proc/asound/cards", "r");
-	if (!f) return false;
-	int n = -1;
-	while (fgets(line, sizeof line, f)) {
-		char *b = strchr(line, '[');
-		if (!b || strncmp(b, want, strlen(want)) || (b[strlen(want)] != ' ' && b[strlen(want)] != ']')) continue;
-		n = atoi(line);
-		if (fgets(line, sizeof line, f)) {
-			line[strcspn(line, "\n")] = 0;
-			char *s = line + strspn(line, " ");
-			char *at = strstr(s, " at usb-"), *sp = strrchr(s, ',');
-			if (sp) snprintf(d->speed, sizeof d->speed, "%s", sp + 2);
-			if (at) *at = 0;
-			snprintf(d->name, sizeof d->name, "%s", s);
-		}
-		break;
-	}
-	fclose(f);
-	if (n < 0) return false;
-	snprintf(path, sizeof path, "/proc/asound/card%d/stream0", n);
-	if (!(f = fopen(path, "r"))) return false;
+// What a usb-audio DAC takes, from its stream0 (f): its playback altsets, the bits and rates of each,
+// how it keeps time, and the format and rate it's playing at
+static void stream_read(FILE *f, struct audio_dac *d) {
+	char line[1024]; // (a Rates line can be long: a DAC listing every rate to 768 kHz)
 	// the playback altsets (their format's bits) and the running one
 	int altset = -1, alt_bits[16] = { 0 }, run_alt = -1, dsd_bits = 0;
 	char kind = 0; // the altset's format (stream_kind)
@@ -613,15 +592,90 @@ bool audio_dac_info(const char *card, struct audio_dac *d) {
 		}
 	}
 	if (kind == 'p') pcm_add(d, &alt); // (the last)
-	fclose(f);
 	if (d->rate_min == 1 << 30) d->rate_min = 0;
 	if (d->running && run_alt >= 0 && run_alt < 16) d->run_bits = alt_bits[run_alt];
+}
+
+// Where the kernel's files are read from: "" on the OpenFrame, a stand-in tree for a test.
+#ifndef AUDIO_ROOT
+#define AUDIO_ROOT ""
+#endif
+
+// USB card n's device's attribute in sysfs (speed, idVendor), into o (false: there's none).
+// The card's device is its USB interface, and the attribute is on the device above it.
+static bool card_usb_attr(int n, const char *attr, char *o, size_t len) {
+	char path[96];
+	snprintf(path, sizeof path, AUDIO_ROOT "/sys/class/sound/card%d/device/../%s", n, attr);
+	FILE *f = fopen(path, "r");
+	if (!f) return false;
+	bool ok = fgets(o, (int)len, f) != NULL;
+	fclose(f);
+	if (ok) o[strcspn(o, "\n")] = 0;
+	return ok && o[0];
+}
+
+// M2Tech's hiFace, and the DACs built on it (North Star, Rockna, CHORD and others), have a driver
+// of their own, snd-usb-hiface, and no stream0, so what they take is the driver's: stereo at 44.1
+// to 192 kHz, and 352.8 and 384 kHz too on M2Tech's Young (04b4:0384). It's sent to them as
+// S32_LE and goes on over S/PDIF, which carries 24 bits of each sample, so 24-bit is what they
+// take, and what they're playing as it's opened at S32_LE. How they keep time isn't said.
+static void hiface_info(int n, struct audio_dac *d) {
+	static const int rates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+	char v[8], p[8];
+	int count = card_usb_attr(n, "idVendor", v, sizeof v) && card_usb_attr(n, "idProduct", p, sizeof p) &&
+		    !strcmp(v, "04b4") && !strcmp(p, "0384") ? 8 : 6;
+	struct audio_pcm pcm = { .bits = 24, .lo = rates[0], .hi = rates[count - 1] };
+	for (int i = 0; i < count; i++) pcm.rates[pcm.n_rates++] = rates[i];
+	pcm_add(d, &pcm);
+	d->channels = 2;
+	d->rate_min = rates[0];
+	d->rate_max = rates[count - 1];
+	d->run_bits = 24;
+}
+
+bool audio_dac_info(const char *card, struct audio_dac *d) {
+	memset(d, 0, sizeof *d);
+	char line[1024], want[40], path[96], drv[24] = ""; // (drv: its driver, USB-Audio for most)
+	snprintf(want, sizeof want, "[%s", card);
+	FILE *f = fopen(AUDIO_ROOT "/proc/asound/cards", "r");
+	if (!f) return false;
+	int n = -1;
+	while (fgets(line, sizeof line, f)) {
+		char *b = strchr(line, '[');
+		if (!b || strncmp(b, want, strlen(want)) || (b[strlen(want)] != ' ' && b[strlen(want)] != ']')) continue;
+		n = atoi(line);
+		char *dv = strstr(b, "]: ");
+		if (dv) sscanf(dv + 3, "%23s", drv);
+		if (fgets(line, sizeof line, f)) {
+			line[strcspn(line, "\n")] = 0;
+			char *s = line + strspn(line, " ");
+			char *at = strstr(s, " at usb-"), *sp = strrchr(s, ',');
+			if (sp) snprintf(d->speed, sizeof d->speed, "%s", sp + 2);
+			if (at) *at = 0;
+			snprintf(d->name, sizeof d->name, "%s", s);
+		}
+		break;
+	}
+	fclose(f);
+	if (n < 0) return false;
+	// how it's connected, from sysfs when its name in /proc doesn't say (a hiFace's doesn't)
+	char speed[12];
+	if (!d->speed[0] && card_usb_attr(n, "speed", speed, sizeof speed)) {
+		int mbit = atoi(speed);
+		snprintf(d->speed, sizeof d->speed, "%s", mbit >= 5000 ? "super speed" : mbit == 480 ? "high speed" : mbit == 12 ? "full speed" : !strcmp(speed, "1.5") ? "low speed" : "");
+	}
+	snprintf(path, sizeof path, AUDIO_ROOT "/proc/asound/card%d/stream0", n);
+	if ((f = fopen(path, "r"))) {
+		stream_read(f, d);
+		fclose(f);
+	} else if (!strcmp(drv, "snd-usb-hiface")) hiface_info(n, d);
+	else return false;
 	// What it was opened at, exactly (hw_params: "closed" while nothing plays; the kernel has it
 	// from 6.18.65, with SND_VERBOSE_PROCFS). The bits from the format, but S32_LE carries as
 	// many as the altset in use says (24 in 32 on most DACs). Its status file isn't used: through
 	// the mixer (dmix) it says nothing about what's being played.
 	for (int dev = 0; dev < 4 && !d->hw_rate; dev++) {
-		snprintf(path, sizeof path, "/proc/asound/card%d/pcm%dp/sub0/hw_params", n, dev);
+		snprintf(path, sizeof path, AUDIO_ROOT "/proc/asound/card%d/pcm%dp/sub0/hw_params", n, dev);
 		if (!(f = fopen(path, "r"))) continue;
 		d->hw_known = true;
 		char fmt[24] = "";
