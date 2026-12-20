@@ -30,7 +30,8 @@
 #define SPRITE_EDGE_BAND_PX 32
 #define SPRITE_EDGE_SWIPE_PX 30
 // Only the middle of the edge counts: accidental bumps while using an app land as close to
-// the edge as deliberate touches, but anywhere along it.
+// the edge as deliberate touches, but anywhere along it. An app can move this stretch along
+// the edge (sprite_pill_v1's set_place), out of the way of something of its own there.
 #define SPRITE_EDGE_HALF_W 80
 #define SPRITE_HANDLE_W (2 * SPRITE_EDGE_HALF_W) // the handle shows the whole zone
 #define SPRITE_HANDLE_H 6
@@ -45,6 +46,9 @@
 #define SPRITE_HANDLE_FAINT 0.10f
 #define SPRITE_HANDLE_HOLD_MS 2000
 #define SPRITE_HANDLE_FADE_MS 250
+// Or it draws its own (handle=own), where it's put the stretch (sprite_pill_v1's set_place), and
+// Sprite shows none over it at all, not even as it comes up.
+#define SPRITE_HANDLE_OWN (-1.0f)
 // The OpenFrame's resistive touchscreen briefly loses contact during fast strokes: it reports
 // a release and then a new press 28-56 ms later, further along. A release is held this long,
 // and a press within it is taken as the same finger still moving.
@@ -72,7 +76,7 @@ struct sprite_app {
 	bool gone;          // its manifest has gone (the app was removed): kept, as things may still point at it, but not shown or opened
 	bool x11;           // needs Xwayland (manifest: display=x11)
 	bool pending;       // waiting for Xwayland, or the helper, before it runs
-	float handle;       // home handle opacity while this app shows (manifest: handle=normal|faint|hidden)
+	float handle;       // home handle opacity while this app shows (manifest: handle=normal|faint|hidden), or SPRITE_HANDLE_OWN (handle=own)
 	bool bar;           // the status bar stays above its window (manifest: bar=yes); else full screen
 	bool touch;         // given the touchscreen as touch (wl_touch), not as a mouse (manifest: touch=yes), if its window takes touch
 	bool full;          // ... though full screen, the bar gone, while its window asks to be (a photo, say): as its last frame showed

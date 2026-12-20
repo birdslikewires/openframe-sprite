@@ -267,7 +267,7 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
   split one control into halves smaller than about 30 px; HamClock's keyboard does, and it
   needs calibrating to be usable.
 - **The bottom 35 px** (y ≥ 445, the middle 160 px) **belongs to the home pill** while an app is
-  showing. A touch that starts there goes home. Apps shouldn't put controls in that strip.
+  showing. A touch that starts there goes home. Apps shouldn't put controls in that strip. An app with `handle=own` can move the strip along the edge with `set_place` (sprite-pill-v1, version 2), as Teletext puts it under its remote.
 - **A release is held for 64 ms,** to merge the touchscreen's contact bounces during fast
   strokes. Motion carries on through that wait, so nothing visibly stops.
 - **While a slider is held, a release is held for 500 ms,** because a finger working a slider loses contact for up to about a third of a second at a time. A press back within 60 px up or down of where it left off carries on the same drag; anywhere else is a new touch.
@@ -293,7 +293,7 @@ the long-press sheet, the Restart and Power off questions, and the calibration r
   which suits SDL, X11 and our own. One that does more with a finger asks for touch
   (`touch=yes`) and has it as wl_touch: foot scrolls with a drag, and selects with a touch held
   first. A USB mouse stays a mouse, and the home swipe, the bar and the pull-down are as ever.
-- **`handle=faint` or `handle=hidden`** for apps whose content needs the bottom edge clear.
+- **`handle=faint` or `handle=hidden`** for apps whose content needs the bottom edge clear, or **`handle=own`** for one that draws a pill of its own where it's put the stretch (Teletext, whose pill slides with its remote).
   The pill's touch zone still works.
 - **In a sandbox,** with only what `allow=` asks for (see the README). Starting one costs
   about 0.8 s, most of it systemd's: worth watching, as the first thing seen after a tap.

@@ -5,13 +5,16 @@
     Part of Sprite, the OpenFrame's interface. Apps that use it keep a copy beside their own code.
   </copyright>
 
-  <interface name="sprite_pill_v1" version="1">
+  <interface name="sprite_pill_v1" version="2">
     <description summary="the home pill over an app's window">
       The home pill is the bar at the bottom of the screen that takes the owner home. An app
       showing something full screen (a photo, say) can take it away while nothing of its own is
       drawn over what it shows, and bring it back with its own controls (when a tap brings them
       back, say). While it's away, touches where it was go to the app. It's back by itself when
       the window goes.
+
+      From version 2, an app can also move the pill along the edge, out of the way of something
+      of its own to touch there (Teletext, its coloured prompts at the foot of the page).
     </description>
 
     <request name="destroy" type="destructor"/>
@@ -22,6 +25,17 @@
       </description>
       <arg name="surface" type="object" interface="wl_surface" summary="the window's (an xdg_toplevel's) surface"/>
       <arg name="shown" type="uint"/>
+    </request>
+
+    <request name="set_place" since="2">
+      <description summary="where along the edge the pill is over this window">
+        The pill, and the stretch of the edge where a touch goes home, from x for width pixels
+        in the window's terms. The stretch stays on the screen and is at least 80 pixels wide.
+        A width of 0 puts it back in the middle, as at first. The edge is the same as ever.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface" summary="the window's (an xdg_toplevel's) surface"/>
+      <arg name="x" type="int"/>
+      <arg name="width" type="uint"/>
     </request>
   </interface>
 </protocol>

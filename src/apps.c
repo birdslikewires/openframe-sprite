@@ -10,7 +10,7 @@
 //   color=2a6f97         (tile colour)
 //   builtin=settings     (handled by sprite itself, no exec)
 //   display=x11          (an X11 or SDL app, run through Xwayland; default wayland)
-//   handle=faint         (home handle: normal, faint or hidden while the app shows)
+//   handle=faint         (home handle: normal, faint or hidden while the app shows, or own: the app draws one)
 //   bar=yes              (the status bar stays above it, its window below; default full screen)
 //   kind=screensaver     (a screensaver: no tile; chosen in Settings, Display, and shown over everything after a while untouched, until a touch)
 //   screensaver=yes      (an app that can be the screensaver too: its tile, and a choice in Settings, Display, run the same way as one when it's chosen)
@@ -146,7 +146,7 @@ static bool read_manifest(const char *dir, const char *file, struct sprite_app *
 		else if (!strcmp(k, "web")) a->web = atoi(v) > 0 && atoi(v) < 65536 ? atoi(v) : 0;
 		else if (!strncmp(k, "option.", 7)) manifest_option(a, k + 7, v);
 		else if (!strcmp(k, "handle"))
-			a->handle = !strcmp(v, "hidden") ? 0.0f : !strcmp(v, "faint") ? SPRITE_HANDLE_FAINT : SPRITE_HANDLE_NORMAL;
+			a->handle = !strcmp(v, "hidden") ? 0.0f : !strcmp(v, "faint") ? SPRITE_HANDLE_FAINT : !strcmp(v, "own") ? SPRITE_HANDLE_OWN : SPRITE_HANDLE_NORMAL;
 	}
 	fclose(f);
 	if (!a->name[0]) memcpy(a->name, a->id, sizeof a->name < sizeof a->id ? sizeof a->name : sizeof a->id);

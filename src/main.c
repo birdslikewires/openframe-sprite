@@ -63,6 +63,7 @@ struct sprite_view {
 	struct wlr_xwayland_surface *xw;
 	bool mapped, primary;
 	bool pill_off; // the app's taken the home pill away over it (sprite_pill_v1): showing something full screen
+	int pill_x, pill_w; // where the app's put the pill along the edge, on the screen (sprite_pill_v1 v2); pill_w 0: the middle
 	struct wl_listener map, unmap, commit, destroy, associate, dissociate, request_configure,
 		request_fullscreen;
 };
@@ -504,13 +505,15 @@ static int handle_timer_cb(void *data) {
 	return 0;
 }
 
-// Show the handle at normal strength for a new foreground app, then fade to its own level.
+// Show the handle at normal strength for a new foreground app, then fade to its own level (or
+// for one that draws its own, none).
 static void handle_show(struct sprite_app *app) {
 	if (app == S.handle_app) return;
 	S.handle_app = app;
-	if (!app) { // the shell's: always at normal strength
+	if (!app || app->handle == SPRITE_HANDLE_OWN) { // the shell's: always at normal strength
 		wl_event_source_timer_update(S.handle_timer, 0);
-		wlr_scene_buffer_set_opacity(S.handle, SPRITE_HANDLE_NORMAL);
+		S.handle_fading = false;
+		wlr_scene_buffer_set_opacity(S.handle, app ? 0.0f : SPRITE_HANDLE_NORMAL);
 		return;
 	}
 	wlr_scene_buffer_set_opacity(S.handle, SPRITE_HANDLE_NORMAL);
@@ -573,6 +576,20 @@ static void focus_view(struct sprite_view *v) {
 
 // Over an app, or a screen of the shell's other than home (Settings, the Shop, ...), with nothing of the shell's over either
 static bool pill_off(void) { return S.fg && S.fg->view && S.fg->view->pill_off; } // (taken away by the app in front)
+// The stretch of the home edge where a touch goes home, and the pill shows: the middle, or where the app in front has put it
+static void pill_zone(double *lo, double *hi) {
+	struct sprite_view *v = S.fg ? S.fg->view : NULL;
+	if (v && v->pill_w) { *lo = v->pill_x; *hi = v->pill_x + v->pill_w; return; }
+	*lo = SPRITE_W / 2.0 - SPRITE_EDGE_HALF_W;
+	*hi = SPRITE_W / 2.0 + SPRITE_EDGE_HALF_W;
+}
+static bool in_pill_zone(double x) { double lo, hi; pill_zone(&lo, &hi); return x >= lo && x <= hi; }
+static void handle_place(void) {
+	double lo, hi;
+	pill_zone(&lo, &hi);
+	wlr_scene_buffer_set_dest_size(S.handle, (int)(hi - lo), SPRITE_HANDLE_H); // (its picture, stretched or squeezed to the stretch)
+	wlr_scene_node_set_position(&S.handle->node, (int)lo, S.home_bottom ? SPRITE_H - SPRITE_HANDLE_Y - SPRITE_HANDLE_H : SPRITE_HANDLE_Y);
+}
 static bool handle_wanted(void) { return !S.covered && (S.fg ? !pill_off() && S.pull_shown < 0 : !S.hold && S.shell_pill); }
 
 void sprite_shell_pill(bool on) {
@@ -636,6 +653,7 @@ static void apply_foreground(void) {
 	bool shell = (S.fg == NULL && S.hold == NULL) || bar || S.covered;
 	wlr_scene_node_set_enabled(&S.shell_node->node, shell);
 	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
+	handle_place();
 	wlr_scene_node_raise_to_top(&S.handle->node);
 	if (S.fade) wlr_scene_node_raise_to_top(&S.fade->node);
 	splash_raise();
@@ -763,8 +781,26 @@ static void pill_set_shown(struct wl_client *c, struct wl_resource *r, struct wl
 	v->pill_off = !shown;
 	wlr_scene_node_set_enabled(&S.handle->node, handle_wanted());
 }
+// Moved along the edge (version 2), out of the way of something of the app's own there: kept on the screen, at least 80 wide
+static void pill_set_place(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface, int32_t x, uint32_t width) {
+	struct wlr_xdg_surface *xs = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_from_resource(surface));
+	if (!xs || xs->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL || !xs->data) return;
+	struct sprite_view *v = ((struct wlr_scene_tree *)xs->data)->node.data;
+	if (!v) return;
+	if (x < -SPRITE_W) x = -SPRITE_W; // (clamped first, so the sum below can't overflow)
+	if (x > SPRITE_W) x = SPRITE_W;
+	int w = width > SPRITE_W ? SPRITE_W : (int)width, px = x + v->tree->node.x;
+	if (w && w < 80) { px -= (80 - w) / 2; w = 80; }
+	if (px < 0) px = 0;
+	if (px > SPRITE_W - w) px = SPRITE_W - w;
+	if (!w) px = 0;
+	if (v->pill_x == px && v->pill_w == w) return;
+	v->pill_x = px;
+	v->pill_w = w;
+	if (S.fg && S.fg->view == v) handle_place();
+}
 static void pill_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
-static const struct sprite_pill_v1_interface pill_impl = { .destroy = pill_destroy, .set_shown = pill_set_shown };
+static const struct sprite_pill_v1_interface pill_impl = { .destroy = pill_destroy, .set_shown = pill_set_shown, .set_place = pill_set_place };
 static void pill_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
 	struct wl_resource *r = wl_resource_create(c, &sprite_pill_v1_interface, version, id);
 	if (!r) { wl_client_post_no_memory(c); return; }
@@ -1146,7 +1182,7 @@ static void input_press(double x, double y, uint32_t t, uint32_t button) {
 		return;
 	}
 	if (S.fg) {
-		bool middle = fabs(x - SPRITE_W / 2.0) <= SPRITE_EDGE_HALF_W && !pill_off(); // (with the pill away, the app's)
+		bool middle = in_pill_zone(x) && !pill_off(); // (with the pill away, the app's; "middle" wherever the app's put it)
 		if (edge_dist(y) < SPRITE_EDGE_PX && middle) {
 			// Home now; the rest of this stroke is swallowed so it can't tap a tile.
 			wlr_log(WLR_INFO, "home from the %s edge (y=%.0f)", S.home_bottom ? "bottom" : "top", y);
@@ -1935,7 +1971,7 @@ int main(int argc, char **argv) {
 	S.last_input_ms = mono_ms(); // idle from the start, as if touched then
 
 	S.xdg_shell = wlr_xdg_shell_create(S.display, 3);
-	wl_global_create(S.display, &sprite_pill_v1_interface, 1, NULL, pill_bind);
+	wl_global_create(S.display, &sprite_pill_v1_interface, 2, NULL, pill_bind);
 	S.new_xdg_toplevel.notify = new_xdg_toplevel;
 	wl_signal_add(&S.xdg_shell->events.new_toplevel, &S.new_xdg_toplevel);
 	S.new_xdg_popup.notify = new_xdg_popup;
