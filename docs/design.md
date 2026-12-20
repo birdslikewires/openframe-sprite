@@ -91,7 +91,7 @@ page: from the gear, or the network icons for its Network tab.
   cell takes the touch.
 - **Icons are 88×88** with 18 px corners, 10 px from the top of the cell: a white glyph, 40 px,
   on the app's colour. Glyphs are Lucide's (line icons, ISC licence), the ones listed in
-  `src/icons.txt`; an app names one with `icon=`. Without one, it gets up to two letters.
+  `src/icons.txt`; an app names one with `icon=`. A few of our own are drawn as Lucide's are, in `src/glyphs/` (Teletext's, a television with a page on it). Without one, it gets up to two letters.
 - **Labels** start 6 px below the icon: 16 px text, centred, up to two lines (36 px), ending in "..."
   beyond that.
 - **A running app** has a 12 px dot on its icon's top-right corner: green with a window,

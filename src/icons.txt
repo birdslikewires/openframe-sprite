@@ -1,6 +1,7 @@
 # The glyphs app tiles can have: icon=<name> in a manifest. Names are Lucide's
 # (https://lucide.dev/icons, version in scripts/make-icons.sh), but for brands' marks, each
-# drawn from src/brand/<name>.pgm with its maker's permission (src/brand/README.md); a line "alias = name" lets an
+# drawn from src/brand/<name>.pgm with its maker's permission (src/brand/README.md), and our own
+# glyphs drawn as Lucide's are, from src/glyphs/<name>.pgm (src/glyphs/README.md); a line "alias = name" lets an
 # older or shorter keyword stand for one. scripts/make-icons.sh turns this list into
 # src/icons_40.c (the glyphs, as a 40 px LVGL font) and src/icons_table.h (the names). Each
 # glyph costs about 0.5 KB, so add the ones apps need rather than the whole set.
@@ -66,6 +67,9 @@ weather = cloud-sun
 game = gamepad-2
 games = gamepad-2
 help = circle-help
+
+# our own, drawn as Lucide's are (src/glyphs/README.md)
+teletext
 
 # brands, with their makers' permission (src/brand/README.md)
 trmnl

@@ -1,0 +1,9 @@
+<!-- Lucide's tv (lucide-static 1.72.0, ISC), with a page of teletext on its screen -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m17 2-5 5-5-5" />
+  <rect width="20" height="15" x="2" y="7" rx="2" />
+  <path d="M6 12h.01" />
+  <path d="M10 12h8" />
+  <path d="M6 17h8" />
+  <path d="M18 17h.01" />
+</svg>

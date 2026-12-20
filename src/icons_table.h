@@ -166,6 +166,7 @@ static const struct { const char *name; uint32_t cp; } icon_names[] = {
 	{ "pill", 0xe3bd },
 	{ "dumbbell", 0xe3a1 },
 	{ "baby", 0xe2ce },
+	{ "teletext", 0xe001 },
 	{ "trmnl", 0xe000 },
 	{ "audio", 0xe122 }, // music
 	{ "photo", 0xe0f6 }, // image
